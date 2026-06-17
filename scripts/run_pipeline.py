@@ -20,15 +20,14 @@ from pathlib import Path
 
 # === 1. 定位项目根目录 ===
 SKILL_DIR = Path(__file__).resolve().parent.parent  # questioner-skill/
-PROJECT_ROOT = SKILL_DIR.parent  # questioner-skill（项目根）
-QUESTIONER_DIR = PROJECT_ROOT / "questioner"
+QUESTIONER_DIR = SKILL_DIR / "questioner"
 
 if not QUESTIONER_DIR.exists():
-    print(f"错误：找不到 questioner 源码目录 {QUESTIONER_DIR}")
-    print("请确保 questioner/ 与 questioner-skill/ 在同一目录下")
+    print(f"错误：找不到 questioner 引擎目录 {QUESTIONER_DIR}")
+    print("请确保 questioner-skill/ 目录完整，包含 questioner/ 子目录")
     sys.exit(1)
 
-sys.path.insert(0, str(QUESTIONER_DIR))
+sys.path.insert(0, str(SKILL_DIR))
 
 
 # === 2. 加载配置文件 ===
@@ -221,7 +220,7 @@ def main():
     # 确定输出目录
     output_dir = Path(args.output_dir or config.get("output_dir", "./output"))
     if not output_dir.is_absolute():
-        output_dir = PROJECT_ROOT / output_dir
+        output_dir = SKILL_DIR / output_dir
     output_dir = output_dir.resolve()
 
     # 确定学科
@@ -265,7 +264,7 @@ def main():
     for fp in args.files:
         resolved = Path(fp)
         if not resolved.is_absolute():
-            resolved = PROJECT_ROOT / resolved
+            resolved = SKILL_DIR / resolved
         resolved = str(resolved.resolve())
         if os.path.exists(resolved):
             source_files.append(resolved)

@@ -23,6 +23,21 @@ description: "自动出题系统，基于 LangGraph 多 Agent 协作，支持从
 questioner-skill/
 ├── README.md                      # 用户文档
 ├── SKILL.md                       # 本文件 — Skill 定义
+├── questioner/                    # 出题引擎（LangGraph 多 Agent 协作）
+│   ├── orchestrator.py            # 统一入口 run_pipeline()
+│   ├── graphs.py                  # LangGraph 图构建
+│   ├── state.py                   # QuestionerState 状态定义
+│   ├── llm_client.py              # LLM 客户端（多厂商双路由）
+│   ├── agents/                    # 16 个 Agent
+│   │   ├── team_leader.py         # 指挥家
+│   │   ├── knowledge_splitter.py  # 知识点拆分
+│   │   ├── question_leader.py     # 出题规划
+│   │   ├── langgraph_generator.py # 出题生成
+│   │   ├── quality_reviewer.py    # 质量评审
+│   │   ├── question_generators/   # 7 个题型生成器
+│   │   └── ...
+│   └── config/
+│       └── apikey.py              # API Key 统一入口
 ├── scripts/
 │   ├── run_pipeline.py            # 出题入口脚本
 │   └── config_template.json       # 配置文件模板

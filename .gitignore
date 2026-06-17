@@ -10,3 +10,6 @@ __pycache__/
 
 # Output
 output/
+
+# Config (user's local config, not committed)
+questioner/config/settings.py

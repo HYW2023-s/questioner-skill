@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Questioner Skill — AI 自动出题系统</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ===== TOKENS ===== */
+:root {
+  --bg: #1a1b1e;
+  --bg-card: #232429;
+  --bg-terminal: #0d0e10;
+  --text: #e8e6e3;
+  --text-dim: #9d9b98;
+  --text-muted: #6b6966;
+  --amber: #f0a860;
+  --amber-glow: #f0a86033;
+  --blue: #7eb8da;
+  --green: #8cc88a;
+  --red: #e0776d;
+  --purple: #c4a0e0;
+  --border: #33353a;
+  --radius: 6px;
+  --font-mono: 'JetBrains Mono', 'Noto Sans SC', monospace;
+  --font-sans: 'Inter', 'Noto Sans SC', sans-serif;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+/* ===== DECORATIVE GRID ===== */
+.grid-bg {
+  position: fixed; inset: 0; z-index: 0; opacity: 0.03;
+  background-image:
+    linear-gradient(rgba(240,168,96,0.3) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(240,168,96,0.3) 1px, transparent 1px);
+  background-size: 60px 60px;
+  pointer-events: none;
+}
+
+/* ===== SECTION LAYOUT ===== */
+section {
+  position: relative;
+  z-index: 1;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 80px 24px;
+}
+
+.section-divider {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 24px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+/* ===== HERO ===== */
+.hero {
+  padding: 120px 24px 80px;
+  text-align: center;
+}
+.hero-badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--amber);
+  background: var(--amber-glow);
+  border: 1px solid rgba(240,168,96,0.2);
+  padding: 4px 12px;
+  border-radius: 100px;
+  margin-bottom: 24px;
+  letter-spacing: 0.5px;
+}
+.hero h1 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: clamp(32px, 5vw, 52px);
+  line-height: 1.2;
+  margin-bottom: 16px;
+  letter-spacing: -0.02em;
+}
+.hero h1 span { color: var(--amber); }
+.hero p.subtitle {
+  font-size: 18px;
+  color: var(--text-dim);
+  font-weight: 400;
+  margin-bottom: 40px;
+}
+
+/* ===== TERMINAL WINDOW ===== */
+.terminal {
+  background: var(--bg-terminal);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  max-width: 650px;
+  margin: 0 auto 60px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.4);
+}
+.terminal-header {
+  background: #1a1c20;
+  padding: 10px 14px;
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.terminal-dot {
+  width: 10px; height: 10px; border-radius: 50%;
+}
+.terminal-dot:nth-child(1) { background: #e0776d; }
+.terminal-dot:nth-child(2) { background: #e0b86d; }
+.terminal-dot:nth-child(3) { background: #8cc88a; }
+.terminal-title {
+  flex: 1;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-right: 34px; /* offset dots width */
+}
+.terminal-body {
+  padding: 16px 18px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.8;
+  min-height: 260px;
+}
+.terminal-line {
+  display: flex;
+  gap: 8px;
+}
+.terminal-prompt { color: var(--green); flex-shrink: 0; }
+.terminal-input { color: var(--text); }
+.terminal-output { color: var(--text-dim); margin: 4px 0 12px 0; padding-left: 0; }
+.terminal-success { color: var(--green); }
+.terminal-highlight { color: var(--amber); }
+.terminal-info { color: var(--blue); }
+.terminal-cursor {
+  display: inline-block;
+  width: 8px;
+  height: 15px;
+  background: var(--amber);
+  animation: blink 1s step-end infinite;
+  vertical-align: text-bottom;
+  margin-left: 2px;
+}
+@keyframes blink { 50% { opacity: 0; } }
+.terminal-stats {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.terminal-stat { display: flex; gap: 6px; align-items: baseline; }
+.terminal-stat-val { color: var(--amber); font-weight: 600; font-size: 16px; }
+
+/* ===== FEATURES ===== */
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-top: 40px;
+}
+.feature-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.feature-card:hover {
+  border-color: var(--amber);
+  transform: translateY(-2px);
+}
+.feature-icon {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  margin-bottom: 12px;
+}
+.feature-card h3 {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--amber);
+  margin-bottom: 8px;
+}
+.feature-card p {
+  font-size: 14px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+/* ===== ARCHITECTURE FLOW ===== */
+.arch-flow {
+  margin-top: 40px;
+}
+.arch-stage {
+  text-align: center;
+  margin-bottom: 0;
+}
+.arch-label {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 6px 16px;
+  border-radius: 100px;
+  margin-bottom: 8px;
+}
+.arch-arrow {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  color: var(--text-muted);
+  margin: 4px 0;
+}
+.arch-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.arch-node {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 16px;
+  text-align: center;
+  min-width: 110px;
+  transition: border-color 0.2s;
+}
+.arch-node:hover { border-color: var(--amber); }
+.arch-node .name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber);
+  margin-bottom: 2px;
+}
+.arch-node .role {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.arch-node .detail {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.arch-node.entry { border-color: var(--amber); border-style: dashed; }
+.arch-node.entry .name { color: var(--green); }
+.arch-node.router { border-color: var(--green); }
+.arch-node.router .name { color: var(--green); }
+.arch-node.end { border-color: var(--blue); }
+.arch-node.end .name { color: var(--blue); }
+.arch-loop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--bg-terminal);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 12px 20px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.arch-loop-arrow {
+  font-family: var(--font-mono);
+  color: var(--amber);
+}
+.arch-loop-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--red);
+}
+.arch-bracket {
+  display: flex;
+  justify-content: center;
+  gap: 0;
+  margin: 8px 0;
+}
+.arch-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  background: rgba(35,36,41,0.5);
+}
+.arch-group-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+/* ===== COMPARISON ===== */
+.compare-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin-top: 40px;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.compare-table th {
+  text-align: left;
+  padding: 14px 20px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+}
+.compare-table th:first-child { color: var(--text-dim); }
+.compare-table th:nth-child(2) { color: var(--red); }
+.compare-table th:nth-child(3) { color: var(--amber); }
+.compare-table td {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.compare-table tr:last-child td { border-bottom: none; }
+.compare-table td:nth-child(2) { color: var(--red); }
+.compare-table td:nth-child(3) { color: var(--green); }
+.compare-table .check { color: var(--green); font-family: var(--font-mono); }
+.compare-table .cross { color: var(--red); font-family: var(--font-mono); }
+
+/* ===== DEMO STEPS ===== */
+.demo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 40px;
+}
+.demo-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 24px;
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  transition: border-color 0.2s;
+}
+.demo-item:hover { border-color: var(--amber); }
+.demo-num {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--amber);
+  flex-shrink: 0;
+  line-height: 1;
+  min-width: 36px;
+}
+.demo-content { flex: 1; }
+.demo-content .user-said {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg-terminal);
+  padding: 8px 12px;
+  border-radius: 4px;
+  border-left: 2px solid var(--amber);
+  margin-bottom: 8px;
+}
+.demo-content .result {
+  font-size: 13px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+.demo-content .result strong { color: var(--amber); }
+
+/* ===== FOOTER ===== */
+.footer {
+  text-align: center;
+  padding: 60px 24px 80px;
+}
+.footer-cta {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 32px;
+  max-width: 500px;
+  margin: 0 auto;
+}
+.footer-cta p { color: var(--text-dim); margin-bottom: 16px; font-size: 14px; }
+.code-block {
+  background: var(--bg-terminal);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 16px;
+  border-radius: 4px;
+  color: var(--green);
+  text-align: left;
+  line-height: 1.8;
+  overflow-x: auto;
+}
+.code-block .comment { color: var(--text-muted); }
+.code-block .cmd { color: var(--amber); }
+
+.github-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  margin-top: 24px;
+  padding: 10px 20px;
+  border: 1px solid var(--border);
+  border-radius: 100px;
+  transition: border-color 0.2s, color 0.2s;
+}
+.github-link:hover { border-color: var(--amber); color: var(--amber); }
+
+/* ===== SECTION HEADERS ===== */
+.section-header {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.section-header::before { content: ">"; color: var(--amber); }
+.section-title {
+  font-family: var(--font-sans);
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 8px;
+}
+.section-desc {
+  color: var(--text-dim);
+  font-size: 16px;
+}
+
+/* ===== RESPONSIVE ===== */
+@media (max-width: 640px) {
+  section { padding: 48px 16px; }
+  .hero { padding: 80px 16px 48px; }
+  .features-grid { grid-template-columns: 1fr; }
+  .terminal-body { font-size: 11px; }
+  .compare-table { font-size: 12px; }
+  .compare-table th, .compare-table td { padding: 10px 12px; }
+}
+
+/* ===== ANIMATIONS ===== */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.reveal {
+  animation: fadeUp 0.6s ease-out both;
+}
+.reveal:nth-child(1) { animation-delay: 0.1s; }
+.reveal:nth-child(2) { animation-delay: 0.2s; }
+.reveal:nth-child(3) { animation-delay: 0.3s; }
+.reveal:nth-child(4) { animation-delay: 0.4s; }
+</style>
+</head>
+<body>
+<div class="grid-bg"></div>
+
+<!-- ===== HERO ===== -->
+<section class="hero">
+  <div class="hero-badge reveal">✦ Claude Code Skill</div>
+  <h1 class="reveal"><span>Questioner Skill</span><br>AI 自动出题系统</h1>
+  <p class="subtitle reveal">任意学科，一句话出题</p>
+
+  <!-- Terminal Demo -->
+  <div class="terminal reveal" id="terminal">
+    <div class="terminal-header">
+      <span class="terminal-dot"></span>
+      <span class="terminal-dot"></span>
+      <span class="terminal-dot"></span>
+      <span class="terminal-title">questioner — zsh</span>
+    </div>
+    <div class="terminal-body" id="terminalBody">
+      <div class="terminal-line">
+        <span class="terminal-prompt">$</span>
+        <span class="terminal-input" id="terminalInput"></span>
+        <span class="terminal-cursor" id="terminalCursor"></span>
+      </div>
+      <div id="terminalOutput"></div>
+      <div class="terminal-stats" id="terminalStats" style="display:none;">
+        <div class="terminal-stat"><span class="terminal-stat-val" id="statQuestions">0</span><span>道题</span></div>
+        <div class="terminal-stat"><span class="terminal-stat-val" id="statTypes">0</span><span>种题型</span></div>
+        <div class="terminal-stat"><span class="terminal-stat-val" id="statSubject">—</span><span>学科</span></div>
+        <div class="terminal-stat"><span class="terminal-stat-val" id="statTime">0s</span><span>耗时</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== WHY ===== -->
+<div class="section-divider">> cat ./why.md</div>
+<section>
+  <div class="section-title reveal">为什么需要专业出题系统</div>
+  <div class="section-desc reveal">
+    一套覆盖多知识点、多题型、多难度的卷子，人工出至少半天。<br>
+    而"让 ChatGPT 出几道题"又太粗糙——题型单一、难度跑偏、没有质量把关。
+  </div>
+  <div class="features-grid">
+    <div class="feature-card reveal">
+      <div class="feature-icon">⏱</div>
+      <h3>省时间</h3>
+      <p>原来人工出一套卷子要半天，现在几句话几分钟。批量出上千道题也不过几十分钟。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">🎯</div>
+      <h3>不挑学科</h3>
+      <p>不限于 AI。物理、化学、历史、地理……你说什么学科就出什么题。LLM 自动适配出题策略和评审标准。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">✅</div>
+      <h3>质量有保障</h3>
+      <p>每道题经 LLM 自动评审，不通过自动重生成。评审标准随学科自适应调整，不做一刀切。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">📦</div>
+      <h3>生产级输出</h3>
+      <p>结构化 JSON + 可读 Markdown。可直接导入题库系统、在线考试平台或打印成卷。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== FEATURES ===== -->
+<div class="section-divider">> cat ./capabilities.md</div>
+<section>
+  <div class="section-title reveal">出题这件事，一句话就够了</div>
+  <div class="section-desc reveal">不需要写 prompt，不需要选模型。告诉它你要什么，剩下的交给多 Agent 协作引擎。</div>
+  <div class="features-grid">
+    <div class="feature-card reveal">
+      <div class="feature-icon">01</div>
+      <h3>7 种题型全覆盖</h3>
+      <p>单选 · 多选 · 判断 · 填空 · 配对 · 仿真 · 问答。每知识点自动配比 45 题，从不遗漏。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">02</div>
+      <h3>5 条出题管线</h3>
+      <p>教材解析 / 知识点出题 / 题库改写 / 驳回改造 / 哲学思辨。自动检测，无需手动切换。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">03</div>
+      <h3>任意学科自适应</h3>
+      <p>AI、数学、开源硬件已深度调优。物理、化学、历史、地理……你说什么学科，LLM 自动适配。</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">04</div>
+      <h3>LLM 自动评审</h3>
+      <p>每道题经 6 维质量评审，不通过自动重生成。评审标准随学科自适应调整，不做一刀切。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== ARCHITECTURE ===== -->
+<div class="section-divider">> cat ./architecture.md</div>
+<section>
+  <div class="section-title reveal">多 Agent 协作，不只是调一次 LLM</div>
+  <div class="section-desc reveal">Questioner Skill 模拟了一个完整的出题团队——规划、出题、审核、评判，每个角色各司其职。</div>
+
+  <div class="arch-flow reveal">
+    <!-- 第一阶段：入口 -->
+    <div class="arch-stage">
+      <div class="arch-label">用户输入</div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-node entry">
+        <div class="name">Questioner Skill</div>
+        <div class="role">解析需求 · 检测模式 · 加载配置</div>
+      </div>
+    </div>
+    <div class="arch-arrow">▼</div>
+
+    <!-- 第二阶段：规划层 -->
+    <div class="arch-stage">
+      <div class="arch-label">规划层 — 3 个 Agent 协同</div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-node">
+        <div class="name">team_leader</div>
+        <div class="role">指挥家</div>
+        <div class="detail">一次规划全流程</div>
+      </div>
+      <div class="arch-node">
+        <div class="name">knowledge_splitter</div>
+        <div class="role">知识点拆分</div>
+        <div class="detail">单点快速路径 + LLM 兜底</div>
+      </div>
+      <div class="arch-node">
+        <div class="name">question_leader</div>
+        <div class="role">出题规划</div>
+        <div class="detail">强制 45题/知识点</div>
+      </div>
+    </div>
+    <div class="arch-arrow">▼</div>
+
+    <!-- 第三阶段：执行循环 -->
+    <div class="arch-stage">
+      <div class="arch-label">执行层 — 生成 & 评审循环</div>
+    </div>
+    <div class="arch-node router" style="margin: 0 auto;">
+      <div class="name">sub_router</div>
+      <div class="role">确定性路由 · 优先级状态机</div>
+      <div class="detail">非 LLM · 防死循环 max_rounds 硬上限</div>
+    </div>
+    <div class="arch-arrow" style="font-size:12px;color:var(--text-muted)">├──────────────┼──────────────┤</div>
+    <div class="arch-row">
+      <div class="arch-node">
+        <div class="name">generator</div>
+        <div class="role">出题生成</div>
+        <div class="detail">8 并发 · 20题/批</div>
+      </div>
+      <div class="arch-node">
+        <div class="name">reviewer</div>
+        <div class="role">质量评审</div>
+        <div class="detail">20 并发 · 10题/批</div>
+      </div>
+    </div>
+    <div class="arch-loop" style="margin: 8px auto; max-width: 500px;">
+      <span class="arch-loop-label">不通过</span>
+      <span class="arch-loop-arrow">→ regenerate_hint → generator 重生成(最多1次) →</span>
+      <span class="arch-loop-label">返回 reviewer</span>
+    </div>
+    <div class="arch-arrow">▼</div>
+
+    <!-- 第四阶段：评判入库 -->
+    <div class="arch-stage">
+      <div class="arch-label">收尾层</div>
+    </div>
+    <div class="arch-row">
+      <div class="arch-node">
+        <div class="name">judge</div>
+        <div class="role">难度评判</div>
+        <div class="detail">5级认知层次校验</div>
+      </div>
+      <div class="arch-node end">
+        <div class="name">storage</div>
+        <div class="role">入库 + 字段补全</div>
+        <div class="detail">幂等去重 · JSON输出</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="langgraph-why reveal" style="margin-top: 32px;">
+    <h3 style="font-family: var(--font-mono); font-size: 14px; color: var(--blue); margin-bottom: 16px;">为什么用 LangGraph</h3>
+    <div class="features-grid" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+      <div class="feature-card"><h3>状态驱动</h3><p>QuestionerState TypedDict 贯穿全流程，每个节点读写同一份状态，并行节点结果自动合并。</p></div>
+      <div class="feature-card"><h3>幂等 Reducer</h3><p>ided_add 按 ID 去重合并题目列表，多 generator 并发写入不重复。</p></div>
+      <div class="feature-card"><h3>确定性路由</h3><p>sub_router 是纯规则状态机，不调 LLM，不会产生"模型幻觉路由"。</p></div>
+      <div class="feature-card"><h3>防死循环</h3><p>max_rounds 硬上限，generate ↔ review 循环不会无限跑。</p></div>
+      <div class="feature-card"><h3>规则兜底</h3><p>team_leader 和 question_leader 都有 rule fallback，JSON 解析失败不阻塞。</p></div>
+      <div class="feature-card"><h3>可观测</h3><p>history 记录每一步日志，WorkflowLogger 输出 JSONL + summary + report。</p></div>
+    </div>
+  </div>
+
+  <div class="agent-table reveal" style="margin-top: 32px;">
+    <h3 style="font-family: var(--font-mono); font-size: 14px; color: var(--amber); margin-bottom: 16px;">16 个 Agent 各司其职</h3>
+    <table class="compare-table">
+      <thead>
+        <tr><th>Agent</th><th>职责</th><th>关键能力</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="agent-name">team_leader</span></td><td>指挥家：一次规划全流程</td><td>LLM 规划 + 规则兜底，输出可并发执行的 Agent 列表</td></tr>
+        <tr><td><span class="agent-name">material_processor</span></td><td>教材解析</td><td>PDF/DOCX → 结构化知识点</td></tr>
+        <tr><td><span class="agent-name">knowledge_splitter</span></td><td>知识点拆分</td><td>单知识点快速路径 + LLM 兜底</td></tr>
+        <tr><td><span class="agent-name">question_leader</span></td><td>出题规划</td><td>强制 kp_count × 45 题，不受 LLM 不稳定性影响</td></tr>
+        <tr><td><span class="agent-name">generator</span></td><td>出题生成</td><td>8 并发 × 20 题/批，7 种题型各有一个专用生成器</td></tr>
+        <tr><td><span class="agent-name">reviewer</span></td><td>质量评审</td><td>20 并发单题审核，不通过附 regenerate_hint</td></tr>
+        <tr><td><span class="agent-name">judge</span></td><td>难度评判</td><td>5 级认知层次校验 + 知识标签审查</td></tr>
+        <tr><td><span class="agent-name">storage</span></td><td>入库</td><td>幂等去重 + 字段自动补全</td></tr>
+        <tr><td><span class="agent-name">dedup_checker</span></td><td>去重</td><td>Embedding 持久化 → 三层漏斗 → LLM 终判</td></tr>
+        <tr><td><span class="agent-name">reject_analyzer</span></td><td>驳回分析</td><td>分析评委反馈，输出改造方向</td></tr>
+        <tr><td><span class="agent-name">reject_rewriter</span></td><td>驳回改造</td><td>根据分析结果逐题改造</td></tr>
+        <tr><td><span class="agent-name">philosophy_generator</span></td><td>哲学出题</td><td>3 并发，小/初/高各 2 题/话题</td></tr>
+        <tr><td><span class="agent-name">philosophy_reviewer</span></td><td>哲学审核</td><td>三必查：辩证空间 + 多角度分析 + AI 场景落地</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===== COMPARISON ===== -->
+<div class="section-divider">> diff normal-llm questioner-skill</div>
+<section>
+  <div class="section-title reveal">不是所有出题都叫专业出题</div>
+  <div class="section-desc reveal">随便问个 LLM 也能出题，但那不是生产级的出题系统。</div>
+  <table class="compare-table reveal">
+    <thead>
+      <tr>
+        <th>能力</th>
+        <th>普通 LLM 出题</th>
+        <th>Questioner Skill</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>单次产出</td>
+        <td>几道到十几道</td>
+        <td>每知识点 45 道，可批量上千</td>
+      </tr>
+      <tr>
+        <td>题型</td>
+        <td>单一，需手动指定</td>
+        <td>7 种自动配比，从不遗漏</td>
+      </tr>
+      <tr>
+        <td>质量把关</td>
+        <td><span class="cross">✕</span> 无</td>
+        <td><span class="check">✓</span> LLM 自动评审 + 不通过重生成</td>
+      </tr>
+      <tr>
+        <td>输出格式</td>
+        <td>纯文本，需手动整理</td>
+        <td><span class="check">✓</span> 结构化 JSON + 可读 Markdown</td>
+      </tr>
+      <tr>
+        <td>学科范围</td>
+        <td>受 prompt 限制</td>
+        <td><span class="check">✓</span> 任意学科自适应</td>
+      </tr>
+      <tr>
+        <td>教材处理</td>
+        <td>需手动提取知识点</td>
+        <td><span class="check">✓</span> 自动解析 PDF/DOCX</td>
+      </tr>
+      <tr>
+        <td>难度控制</td>
+        <td>模糊，经常跑偏</td>
+        <td><span class="check">✓</span> 小学/初中/高中 3 级精确分层</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ===== DEMO ===== -->
+<div class="section-divider">> tail -f ./examples.log</div>
+<section>
+  <div class="section-title reveal">看几个真实场景</div>
+  <div class="section-desc reveal">这些都是 Questioner Skill 能处理的真实对话。</div>
+  <div class="demo-list">
+    <div class="demo-item reveal">
+      <div class="demo-num">01</div>
+      <div class="demo-content">
+        <div class="user-said">$ 出 5 道关于机器学习的单选题，难度初中级别</div>
+        <div class="result">
+          → 自动检测 <strong>knowledge</strong> 模式 · 学科 <strong>AI/机器学习</strong> · 难度 <strong>初中</strong><br>
+          → 生成 5 道题（单选 · 场景化题干 + 4 选项 + 解析）<br>
+          → 输出 <strong>questions_xxx.json</strong> + <strong>questions_xxx.md</strong>
+        </div>
+      </div>
+    </div>
+    <div class="demo-item reveal">
+      <div class="demo-num">02</div>
+      <div class="demo-content">
+        <div class="user-said">$ 出 3 道关于光合作用的判断题，高中生物难度</div>
+        <div class="result">
+          → 识别非内置学科 <strong>生物</strong>，自动禁用 AI 评审框架<br>
+          → 适配 <strong>理科出题策略</strong>（计算+概念辨析权重上调）<br>
+          → 输出提示：<strong>"生物非内置优化学科，需用户审核"</strong>
+        </div>
+      </div>
+    </div>
+    <div class="demo-item reveal">
+      <div class="demo-num">03</div>
+      <div class="demo-content">
+        <div class="user-said">$ 根据这个教材出题：../人工智能基础.pdf</div>
+        <div class="result">
+          → 检测到 PDF 文件 → <strong>textbook</strong> 模式<br>
+          → 解析 PDF → 提取 <strong>知识点树</strong> → 拆分可出题考点<br>
+          → 每考点 <strong>45 题</strong>（7 种题型全覆盖）→ LLM 评审 → 入库
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== PIPELINES ===== -->
+<div class="section-divider">> ls ./pipelines/</div>
+<section>
+  <div class="section-title reveal">5 条管线，各自解决什么问题</div>
+  <div class="section-desc reveal">自动检测输入类型，匹配最合适的出题管线。不需要手动切换。</div>
+
+  <div class="pipeline-grid reveal" style="margin-top: 40px; display: flex; flex-direction: column; gap: 12px;">
+    <div class="pipeline-card" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; gap: 20px; align-items: flex-start;">
+      <span style="font-family: var(--font-mono); font-size: 13px; color: var(--amber); background: var(--bg-terminal); padding: 4px 10px; border-radius: 4px; flex-shrink: 0; min-width: 80px; text-align: center;">Graph A</span>
+      <div style="flex: 1;">
+        <div style="font-family: var(--font-mono); font-size: 14px; color: var(--text); margin-bottom: 4px;">教材出题 <span class="pipeline-mode" style="color: var(--text-muted); font-size: 12px;">textbook</span></div>
+        <div style="font-size: 13px; color: var(--text-dim); margin-bottom: 4px;">输入 PDF/DOCX 教材 → 解析知识点 → 每考点 45 题 → 评审 → 入库</div>
+        <div style="font-size: 12px; color: var(--text-muted);">适用：老师手上有教材，想根据章节出整套卷子。</div>
+      </div>
+    </div>
+    <div class="pipeline-card" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; gap: 20px; align-items: flex-start;">
+      <span style="font-family: var(--font-mono); font-size: 13px; color: var(--green); background: var(--bg-terminal); padding: 4px 10px; border-radius: 4px; flex-shrink: 0; min-width: 80px; text-align: center;">Graph B</span>
+      <div style="flex: 1;">
+        <div style="font-family: var(--font-mono); font-size: 14px; color: var(--text); margin-bottom: 4px;">题库改写 <span class="pipeline-mode" style="color: var(--text-muted); font-size: 12px;">rewrite</span></div>
+        <div style="font-size: 13px; color: var(--text-dim); margin-bottom: 4px;">Excel/Word 题库 → 解析原题 → 20 并发 LLM 改写 → 批量入库</div>
+        <div style="font-size: 12px; color: var(--text-muted);">适用：旧题库翻新——保留考点和难度，换题干和选项。4.5x 加速。</div>
+      </div>
+    </div>
+    <div class="pipeline-card" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; gap: 20px; align-items: flex-start;">
+      <span style="font-family: var(--font-mono); font-size: 13px; color: var(--blue); background: var(--bg-terminal); padding: 4px 10px; border-radius: 4px; flex-shrink: 0; min-width: 80px; text-align: center;">Graph C</span>
+      <div style="flex: 1;">
+        <div style="font-family: var(--font-mono); font-size: 14px; color: var(--text); margin-bottom: 4px;">知识点出题 <span class="pipeline-mode" style="color: var(--text-muted); font-size: 12px;">knowledge</span></div>
+        <div style="font-size: 13px; color: var(--text-dim); margin-bottom: 4px;">知识点列表 / 口述主题 → 拆分考点 → 规划（强制 45 题/kp）→ 出题 ↔ 评审 → 入库</div>
+        <div style="font-size: 12px; color: var(--text-muted);">适用：最常用的模式。知道要考什么，无需文件，口述即可。</div>
+      </div>
+    </div>
+    <div class="pipeline-card" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; gap: 20px; align-items: flex-start;">
+      <span style="font-family: var(--font-mono); font-size: 13px; color: var(--red); background: var(--bg-terminal); padding: 4px 10px; border-radius: 4px; flex-shrink: 0; min-width: 80px; text-align: center;">Graph D</span>
+      <div style="flex: 1;">
+        <div style="font-family: var(--font-mono); font-size: 14px; color: var(--text); margin-bottom: 4px;">驳回改造 <span class="pipeline-mode" style="color: var(--text-muted); font-size: 12px;">reject</span></div>
+        <div style="font-size: 13px; color: var(--text-dim); margin-bottom: 4px;">加载审核不通过题目 → 分析驳回原因 → 逐题改造 → 新题入库（不删旧题）</div>
+        <div style="font-size: 12px; color: var(--text-muted);">适用：题目被评委打回后，根据反馈意见逐题修复。</div>
+      </div>
+    </div>
+    <div class="pipeline-card" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; gap: 20px; align-items: flex-start;">
+      <span style="font-family: var(--font-mono); font-size: 13px; color: var(--purple); background: var(--bg-terminal); padding: 4px 10px; border-radius: 4px; flex-shrink: 0; min-width: 80px; text-align: center;">Graph E</span>
+      <div style="flex: 1;">
+        <div style="font-family: var(--font-mono); font-size: 14px; color: var(--text); margin-bottom: 4px;">哲学思辨 <span class="pipeline-mode" style="color: var(--text-muted); font-size: 12px;">philosophy</span></div>
+        <div style="font-size: 13px; color: var(--text-dim); margin-bottom: 4px;">话题树 MD → 45 个三级话题 → 3 并发出题（小/初/高各 2 题/话题）→ 哲学审核 → 入库</div>
+        <div style="font-size: 12px; color: var(--text-muted);">适用：需要开放性思辨问答。产出 270 题，四角度轮换避免雷同。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== GET STARTED ===== -->
+<div class="section-divider">> cat ./install.sh</div>
+<section class="footer">
+  <div class="section-title reveal">3 步开始出题</div>
+  <div class="footer-cta reveal">
+    <p>一行安装，一行配置，然后说句话就行。</p>
+    <div class="code-block">
+      <span class="comment"># 1. 克隆项目</span><br>
+      <span class="cmd">git clone</span> https://github.com/HYW2023-s/questioner-skill.git<br><br>
+      <span class="comment"># 2. 安装依赖 & 配置 API Key</span><br>
+      <span class="cmd">pip install</span> langgraph<br>
+      <span class="cmd">cp</span> config_template.json ~/.claude/questioner/config.json<br><br>
+      <span class="comment"># 3. 在 Claude Code 中说句话</span><br>
+      <span class="terminal-input">出 5 道关于机器学习的单选题</span>
+    </div>
+  </div>
+  <a class="github-link reveal" href="https://github.com/HYW2023-s/questioner-skill" target="_blank">
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    View on GitHub
+  </a>
+</section>
+
+<script>
+/* ===== TERMINAL TYPING ANIMATION ===== */
+(function() {
+  const scenes = [
+    {
+      input: "出 5 道关于机器学习的单选题，难度初中级别",
+      output: [
+        { text: "├─ 检测模式:", delay: 400 },
+        { text: " knowledge（纯主题描述，无输入文件）", delay: 1200, cls: "terminal-info" },
+        { text: "├─ 学科适配:", delay: 400 },
+        { text: " AI / 机器学习", delay: 800, cls: "terminal-highlight" },
+        { text: "├─ 难度级别:", delay: 400 },
+        { text: " 初中（junior）", delay: 600, cls: "terminal-highlight" },
+        { text: "├─ 出题引擎:", delay: 300 },
+        { text: " LangGraph 多 Agent 协作", delay: 1000, cls: "terminal-info" },
+        { text: "│  └─ team_leader → question_leader → generator → reviewer → judge", delay: 1500, cls: "terminal-info" },
+        { text: "├─ 题型分配:", delay: 500 },
+        { text: " 5 道 single_choice（场景化题干 + 4 选项 + 解析）", delay: 1200, cls: "terminal-highlight" },
+        { text: "├─ 质量评审:", delay: 400 },
+        { text: " ✅ 5/5 通过（6维评审 · AI素养框架）", delay: 1000, cls: "terminal-success" },
+        { text: "└─ 输出文件:", delay: 400 },
+        { text: " ✓ questions_a3f2b1c8.json", delay: 500, cls: "terminal-success" },
+        { text: " ✓ questions_a3f2b1c8.md", delay: 500, cls: "terminal-success" },
+      ],
+      stats: { questions: "5", types: "1", subject: "AI", time: "12.4s" }
+    }
+  ];
+
+  let currentScene = 0;
+  let currentChar = 0;
+  let currentOutput = 0;
+  const inputEl = document.getElementById('terminalInput');
+  const cursorEl = document.getElementById('terminalCursor');
+  const outputEl = document.getElementById('terminalOutput');
+  const statsEl = document.getElementById('terminalStats');
+
+  function typeInput() {
+    const scene = scenes[currentScene];
+    if (currentChar < scene.input.length) {
+      inputEl.textContent += scene.input[currentChar];
+      currentChar++;
+      setTimeout(typeInput, 40 + Math.random() * 60);
+    } else {
+      cursorEl.style.display = 'none';
+      setTimeout(showOutputs, 600);
+    }
+  }
+
+  function showOutputs() {
+    const scene = scenes[currentScene];
+    if (currentOutput < scene.output.length) {
+      const line = scene.output[currentOutput];
+      const div = document.createElement('div');
+      div.textContent = line.text;
+      div.style.margin = '2px 0';
+      if (line.cls) div.className = line.cls;
+      outputEl.appendChild(div);
+      currentOutput++;
+      setTimeout(showOutputs, line.delay);
+    } else {
+      // Show stats
+      statsEl.style.display = 'flex';
+      animateStat('statQuestions', scene.stats.questions);
+      animateStat('statTypes', scene.stats.types);
+      document.getElementById('statSubject').textContent = scene.stats.subject;
+      document.getElementById('statTime').textContent = scene.stats.time;
+    }
+  }
+
+  function animateStat(id, target) {
+    const el = document.getElementById(id);
+    let count = 0;
+    const final = parseInt(target);
+    const step = Math.max(1, Math.floor(final / 20));
+    const interval = setInterval(() => {
+      count = Math.min(count + step, final);
+      el.textContent = count;
+      if (count >= final) clearInterval(interval);
+    }, 40);
+  }
+
+  // Start
+  setTimeout(typeInput, 800);
+})();
+</script>
+</body>
+</html>

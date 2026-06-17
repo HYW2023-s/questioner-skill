@@ -28,6 +28,7 @@ if not QUESTIONER_DIR.exists():
     sys.exit(1)
 
 sys.path.insert(0, str(SKILL_DIR))
+sys.path.insert(0, str(QUESTIONER_DIR))
 
 
 # === 2. 加载配置文件 ===

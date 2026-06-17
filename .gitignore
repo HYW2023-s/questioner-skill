@@ -8,8 +8,7 @@ __pycache__/
 .idea/
 .DS_Store
 
-# Output
+# Output & Logs
 output/
-
-# Config (user's local config, not committed)
-questioner/config/settings.py
+*.log
+logs/

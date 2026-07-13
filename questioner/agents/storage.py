@@ -76,7 +76,12 @@ def save_question(batch_id: str, question: dict) -> str:
     # 提取独立列：题干、选项、答案、解释
     stem = _extract_stem(question)
     options_text = _extract_options(question)
-    answer_text = _extract_answer(question)
+    # ★ 调用方显式提供 answer_text 时优先使用（哲学管线等传 answer_text 而非 answer，
+    # 此前被忽略导致哲学题答案全部存成 "{}"）
+    # answer_text 列是 varchar(500)，超长会整题入库失败（essay/simulation 常见）
+    explicit_answer = question.get("answer_text")
+    answer_text = (explicit_answer if isinstance(explicit_answer, str) and explicit_answer.strip()
+                   else _extract_answer(question))[:500]
     explanation_text = (
         question.get("explanation") or
         question.get("content", {}).get("explanation", "")
@@ -85,9 +90,10 @@ def save_question(batch_id: str, question: dict) -> str:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            # 防止 ID 冲突：最多重试3次
+            # 防止 ID 冲突：最多重试3次（★ 必须查插入的目标表 featured_questions，
+            # 此前查 questions 表——本地 questions 已清空，检查形同虚设）
             for _ in range(3):
-                cur.execute("SELECT id FROM questions WHERE id = %s", (qid,))
+                cur.execute("SELECT id FROM featured_questions WHERE id = %s", (qid,))
                 if not cur.fetchone():
                     break
                 qid = uuid.uuid4().hex[:8]

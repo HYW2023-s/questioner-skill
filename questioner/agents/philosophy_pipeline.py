@@ -143,9 +143,27 @@ def run_philosophy_pipeline(md_path: str) -> dict:
             q["answer_text"] = PHILOSOPHY_ANSWER_TEMPLATE
     print(f"  规整完成")
 
-    # 6. 入库
+    # 6. 入库（无 MySQL 时降级为仅内存返回，由调用方导出）
     print(f"\n💾 入库 {len(all_questions)} 题...")
-    batch_id = create_batch("哲学思辨", "knowledge_point", {"total": len(all_questions), "essay_question": len(all_questions)})
+    try:
+        batch_id = create_batch("哲学思辨", "knowledge_point", {"total": len(all_questions), "essay_question": len(all_questions)})
+        db_available = True
+    except Exception as e:
+        batch_id = f"nodb_{time.strftime('%m%d%H%M%S')}"
+        db_available = False
+        print(f"  ⚠️ MySQL不可用({str(e)[:60]})，跳过入库，题目保留在内存")
+
+    if not db_available:
+        passed_ids = {r.get("question_id") for r in reviews if r.get("passed")}
+        final_questions = [q for q in all_questions if q.get("id") in passed_ids]
+        elapsed = round(time.time() - t0, 1)
+        print(f"\n✅ 哲学思辨管线完成（未入库）: {len(final_questions)} 题, {elapsed}s")
+        return {
+            "generated_questions": final_questions,
+            "review_results": reviews,
+            "current_batch_id": batch_id,
+            "history": [f"philosophy: {len(topics)}话题, {len(final_questions)}题（MySQL不可用未入库）, {elapsed}s"],
+        }
 
     final_questions = []
     skip_count = 0

@@ -156,9 +156,12 @@ pip install langgraph
 # 如处理 PDF/DOCX：
 pip install pdfplumber python-docx
 
-# 安装 Skill 到 Claude Code
-ln -sf "$(pwd)/questioner-skill" ~/.claude/skills/questioner
+# 安装 Skill（软链到你的 agent runtime 的 skills 目录）
+# Claude Code: ~/.claude/skills/    Codex: ~/.codex/skills/    Cursor: ~/.cursor/skills/    其他兼容 runtime 见各自文档
+ln -sf "$(pwd)/questioner-skill" <你的runtime的skills目录>/questioner
 ```
+
+> 本 skill 遵循 Agent Skills 标准，可在任何 skills-compatible runtime（Claude Code / Codex / Cursor / OpenClaw 等）中使用；上面的路径按你所用 runtime 替换。
 
 ### 2. 配置 API Key
 
@@ -184,7 +187,7 @@ cp questioner-skill/scripts/config_template.json ~/.claude/questioner/config.jso
 
 ### 3. 开始用
 
-在 Claude Code 对话里直接说：
+在你的 agent 对话里直接说：
 
 ```
 出 5 道关于机器学习的单选题，初中难度

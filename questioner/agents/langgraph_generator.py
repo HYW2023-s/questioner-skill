@@ -90,13 +90,14 @@ def _rewrite_one(q_orig: dict) -> dict | None:
         return None
 
 
-def _gen_from_plan(knowledge_points: list[dict], question_plan: dict,
-                   done_questions: list[dict], batch_size: int = 20) -> list[dict]:
-    """从知识点+出题计划直接生成新题。基于已完成题目追踪任务，避免索引偏移。"""
-    import logging
-    _log = logging.getLogger("langgraph_generator")
+def _remaining_tasks(knowledge_points: list[dict], question_plan: dict,
+                     done_questions: list[dict]) -> list[tuple]:
+    """计算计划中尚未完成的生成任务列表。
 
-    # 展开计划为具体生成任务列表
+    ★ 关键规则：被重生成替代的原题（存在 source=retry_from:<原id> 的新题）
+    不计入完成数，否则"原题+替代题"双计导致总数虚高，排在计划末尾的题型
+    （essay_question 等）会被饿死永远不生成。
+    """
     tasks = []
     for qtype, spec in question_plan.items():
         if qtype == "total":
@@ -109,14 +110,22 @@ def _gen_from_plan(knowledge_points: list[dict], question_plan: dict,
             kp = knowledge_points[i % len(knowledge_points)] if knowledge_points else {"title": "AI基础", "detail": ""}
             tasks.append((qtype, kp, difficulty))
 
-    # ★ 基于已完成题目追踪（按 type+kp_title+第几道 去重，避免粗粒度跳过）
+    # 被重生成替代的原题 id 集合
+    replaced_ids = set()
+    for q in done_questions:
+        src = str(q.get("source", "")) if isinstance(q, dict) else ""
+        if src.startswith("retry_from:"):
+            replaced_ids.add(src[len("retry_from:"):])
+
     completed = {}
     for q in done_questions:
-        if isinstance(q, dict):
-            key = (q.get("type", ""), q.get("knowledge_tag", ""))
-            completed[key] = completed.get(key, 0) + 1
+        if not isinstance(q, dict):
+            continue
+        if q.get("id") in replaced_ids:
+            continue  # 已被替代的失败原题不算完成
+        key = (q.get("type", ""), q.get("knowledge_tag", ""))
+        completed[key] = completed.get(key, 0) + 1
 
-    # 构建剩余任务：每个(type, kp)最多跳过已生成的次数
     task_counts = {}
     remaining = []
     for t in tasks:
@@ -124,8 +133,27 @@ def _gen_from_plan(knowledge_points: list[dict], question_plan: dict,
         done_n = completed.get(key, 0)
         cur_n = task_counts.get(key, 0)
         task_counts[key] = cur_n + 1
-        if cur_n >= done_n and len(remaining) < batch_size:
+        if cur_n >= done_n:
             remaining.append(t)
+    return remaining
+
+
+def plan_remaining_count(state) -> int:
+    """供路由使用：计划中还有多少生成任务未完成。"""
+    kps = state.get("knowledge_points", [])
+    plan = state.get("question_plan", {})
+    if not kps or not plan:
+        return 0
+    return len(_remaining_tasks(kps, plan, state.get("generated_questions", [])))
+
+
+def _gen_from_plan(knowledge_points: list[dict], question_plan: dict,
+                   done_questions: list[dict], batch_size: int = 20) -> list[dict]:
+    """从知识点+出题计划直接生成新题。基于已完成题目追踪任务，避免索引偏移。"""
+    import logging
+    _log = logging.getLogger("langgraph_generator")
+
+    remaining = _remaining_tasks(knowledge_points, question_plan, done_questions)[:batch_size]
 
     if not remaining:
         return []
@@ -226,14 +254,17 @@ def question_generator_node(state: QuestionerState) -> dict:
 
         done_qs = state.get("generated_questions", [])
 
-        if len(done_qs) >= total_planned:
+        # ★ 完成判断基于剩余任务（按题型×知识点追踪），不能用 len(done_qs)>=total：
+        # 评审不过的原题+重生成新题双计会让总数虚高，饿死计划末尾的题型
+        remaining_n = len(_remaining_tasks(knowledge_points, question_plan, done_qs))
+        if remaining_n <= 0:
             return {"history": ["generator: 全部生成完成"], "generated_questions": [],
                     "pending_questions": state.get("pending_questions", [])}
 
-        batch_size = min(20, total_planned - len(done_qs))
+        batch_size = min(20, remaining_n)
         new_questions = _gen_from_plan(knowledge_points, question_plan, done_qs, batch_size)
 
-        history_msg = f"generator(kp): {len(done_qs)}+{len(new_questions)} 题, 计划 {total_planned}"
+        history_msg = f"generator(kp): {len(done_qs)}+{len(new_questions)} 题, 计划 {total_planned}, 剩余任务 {remaining_n - len(new_questions)}"
 
         return {
             "generated_questions": new_questions,

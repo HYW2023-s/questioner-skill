@@ -19,6 +19,8 @@ def _make_image_node():
 
 # 副指挥家路由：确定性优先级状态机
 def _sub_router(state):
+    from agents.langgraph_generator import plan_remaining_count
+
     pending = state.get("pending_questions", [])
     qs = state.get("generated_questions", [])
     reviews = state.get("review_results", [])
@@ -47,12 +49,18 @@ def _sub_router(state):
     if unreviewed:
         return "reviewer"
 
-    # ★ 优先级 3：还没生成完 → 继续生成
-    if total_planned > 0 and len(qs) < total_planned and total_rounds < max_rounds:
+    # ★ 优先级 3：计划中还有未完成的生成任务 → 继续生成
+    # （按题型×知识点追踪剩余任务，不用 len(qs)<total——重生成会让总数虚高，
+    #   导致计划末尾的题型如 essay_question 被饿死）
+    remaining = plan_remaining_count(state)
+    if remaining > 0 and total_rounds < max_rounds:
         return "generator"
 
-    # ★ 优先级 4：全部生成完+全部评审完 → 评判
-    if reviews and len(qs) >= total_planned > 0:
+    # ★ 优先级 4：生成完成 或 轮次触顶 → 用已有题目走评判+入库收尾
+    # （关键：触顶时若某题型对该学科反复生成失败，remaining 会一直 >0，
+    #   此前直接 END 会跳过 judge/storage，导致题目不入库、batch_id 为空。
+    #   改为带着已生成的题目正常收尾。）
+    if reviews and (remaining <= 0 or total_rounds >= max_rounds):
         return "judge"
 
     # ★ 优先级 5：首次启动

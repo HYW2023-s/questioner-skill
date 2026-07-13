@@ -93,7 +93,7 @@ questioner-skill/
 | 题目数量 | 识别数字（"5道"、"10个"） | 系统默认（每知识点45题） |
 
 **数量处理规则**：
-- 如果用户指定了目标题数（如"5 道"），将此数值作为 `--count` 参数传递给 `run_pipeline.py`
+- 如果用户指定了目标题数（如"5 道"），将此数值作为 `--count` 参数传递给 `run_pipeline.py`（脚本会作为引擎的 `limit` 参数，按比例缩放各题型数量）
 - 如果用户未指定数量，系统按每知识点 45 题的标准自动计算
 - 每知识点 45 题的拆分：单选 10 + 多选 8 + 判断 10 + 填空 8 + 配对 3 + 仿真 3 + 问答 3
 | 题型偏好 | 识别"选择题/判断题/填空题"等 | 全部7种题型 |
@@ -170,8 +170,9 @@ python scripts/run_pipeline.py \
 → 如果仍失败，输出已生成的部分结果
 
 **如果 LLM 返回空响应**：
-→ 自动重试（关闭 json_mode），最多 5 次
-→ 这是已知的 API 偶发问题，重试通常可恢复
+→ 引擎自动处理：deepseek-v4-pro 是推理模型，推理 token 计入 max_tokens，
+  空响应且 finish_reason=length 时自动把 max_tokens 翻倍重试（最多 5 次，上限 16384）
+→ 无需人工干预，重试可恢复
 
 ### Step 5：输出结果
 
@@ -295,7 +296,7 @@ python scripts/run_pipeline.py \
 | 配置文件缺失 | 复制 `scripts/config_template.json` 到 `~/.claude/questioner/config.json` → 提示用户填入 `deepseek_api_key` → 🛑 STOP，等用户确认"已配置"后重新执行 Step 1 | 使用环境变量 `DEEPSEEK_API_KEY`（如果已设置） |
 | API Key 无效 | 提示检查 Key 是否正确 → 提示获取地址 https://platform.deepseek.com/api_keys → 🛑 STOP，等用户更新配置后重新执行 Step 1 | 尝试 `bailian_api_key`（如果已配置） |
 | Python 环境缺失 | `pip install langgraph pymysql` | 降级为纯文本提示，不执行代码 |
-| LLM 空响应 | 关闭 json_mode 重试，最多 5 次 | 返回部分结果，标注失败的题目 |
+| LLM 空响应 | 引擎自动翻倍 max_tokens 重试（推理模型 token 预算问题），最多 5 次 | 返回部分结果，标注失败的题目 |
 | JSON 解析失败 | 正则提取 + LLM 修复，最多 3 次 | 跳过该题，记录原因 |
 | MySQL 连接失败 | 检查配置 → 回退到文件输出模式 | 输出 JSON + Markdown |
 | PDF 解析失败 | 尝试 pdfplumber，不行换 pymupdf | 提示用户转换格式后重试 |

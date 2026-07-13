@@ -58,6 +58,7 @@ class QuestionerState(TypedDict):
 
     # === 出题计划 ===
     question_plan: dict  # {question_type: {count, difficulty, kp_ids}}
+    target_total: int  # 用户指定的目标总题数（0=按每知识点45题标准）
 
     # === 题目生成（并行写入，幂等 reducer） ===
     generated_questions: Annotated[list[dict], ided_add]

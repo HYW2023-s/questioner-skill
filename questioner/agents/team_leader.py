@@ -2,6 +2,7 @@
 import json
 from state import QuestionerState
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 
 TEAM_LEADER_PROMPT = """你是中小学AI竞赛出题系统的团队队长。根据当前状态，一次性输出完整的执行计划。
 
@@ -100,6 +101,14 @@ def _rule_fallback(state: dict) -> dict:
 
 
 def team_leader_node(state: QuestionerState) -> dict:
+    """★ 2026-07 修复：Graph A/C 的实际路由由 graphs._sub_router（确定性状态机）完成，
+    本节点返回的 next_agent 不参与路由。此前每轮都调一次 LLM（v4-pro 推理模型
+    max_tokens=500 极易空串→内部重试5次），结果却被丢弃，纯浪费时间和费用。
+    现直接走规则推断，保留 history 记录。如需恢复 LLM 规划，调用 _llm_plan(state)。"""
+    return _rule_fallback(state)
+
+
+def _llm_plan(state: QuestionerState) -> dict:
     user_request = state["user_request"]
     history = state.get("history", [])
     source_files = state.get("source_files", [])
@@ -132,7 +141,7 @@ def team_leader_node(state: QuestionerState) -> dict:
 
     response = chat(
         [{"role": "system", "content": prompt}, {"role": "user", "content": "请输出JSON"}],
-        temperature=0.3, max_tokens=500, json_mode=False, model="deepseek-v4-pro",
+        temperature=0.3, max_tokens=500, json_mode=False, model=EVALUATION_MODEL,
     )
 
     # ★ 解析 LLM 决策，失败用规则兜底

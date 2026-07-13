@@ -3,6 +3,7 @@
 """
 import json
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 
 PHILOSOPHY_REVIEW_PROMPT = """你是中小学AI竞赛哲学思辨题目审核专家。评估哲学问答题的质量，确保思考深度和内容质量达标。
 
@@ -91,7 +92,7 @@ def review_philosophy_questions(questions: list[dict], batch_size: int = 10) -> 
                     {"role": "system", "content": PHILOSOPHY_REVIEW_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.1, json_mode=False, model="deepseek-v4-pro",
+                temperature=0.1, json_mode=False, model=EVALUATION_MODEL,
                 max_tokens=3000,
             )
             resp = resp.strip()

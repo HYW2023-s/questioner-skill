@@ -107,6 +107,35 @@ def save_output_json(questions: list, output_dir: Path, batch_id: str) -> Path:
     return output_path
 
 
+def _norm_question(q: dict) -> dict:
+    """把管线 state 中的题目（生成器格式：type/content.stem/answer dict）
+    归一化为渲染用的扁平结构。兼容 DB 行格式（question_type/stem/options_text）。"""
+    content = q.get("content") if isinstance(q.get("content"), dict) else {}
+    qtype = q.get("question_type") or q.get("type", "")
+    stem = q.get("stem") or content.get("stem") or content.get("background", "")
+    options = content.get("options") or q.get("options") or []
+
+    # 答案：dict（{"correct": "A"} / {"blanks": [...]}）→ 可读文本
+    answer = q.get("answer_text") or q.get("answer", "")
+    if isinstance(answer, dict):
+        if "correct" in answer:
+            v = answer["correct"]
+            answer = "、".join(str(x) for x in v) if isinstance(v, list) else str(v)
+        elif "blanks" in answer:
+            answer = "；".join(str(b) for b in answer["blanks"])
+        elif "matches" in answer:
+            answer = "；".join(f"({m.get('left','?')},{m.get('right','?')})" for m in answer["matches"])
+        else:
+            answer = json.dumps(answer, ensure_ascii=False)[:300]
+    elif isinstance(answer, bool):
+        answer = "True" if answer else "False"
+
+    explanation = q.get("explanation") or q.get("explanation_text") or content.get("explanation", "")
+    return {"qtype": qtype, "stem": stem, "options": options,
+            "answer": answer, "explanation": explanation,
+            "difficulty": q.get("difficulty", "")}
+
+
 def save_output_markdown(questions: list, output_dir: Path, batch_id: str, subject: str) -> Path:
     """将题目保存为可读的 Markdown 文件。"""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -132,35 +161,31 @@ def save_output_markdown(questions: list, output_dir: Path, batch_id: str, subje
         "",
     ]
 
-    for i, q in enumerate(questions):
-        qtype = qtype_labels.get(q.get("question_type", ""), q.get("question_type", ""))
+    for i, raw in enumerate(questions):
+        q = _norm_question(raw)
+        qtype = qtype_labels.get(q["qtype"], q["qtype"])
         difficulty_labels = {"primary": "小学", "junior": "初中", "senior": "高中"}
-        difficulty = difficulty_labels.get(q.get("difficulty", ""), q.get("difficulty", ""))
+        difficulty = difficulty_labels.get(q["difficulty"], q["difficulty"])
 
         lines.extend([
             f"## 第 {i+1} 题 — {qtype}（{difficulty}）",
             "",
-            f"**题干**：{q.get('stem', '')}",
+            f"**题干**：{q['stem']}",
         ])
 
-        # 选项
-        options = q.get("options", [])
-        if options:
+        if q["options"]:
             lines.append("")
-            for opt in options:
-                label = opt.get("label", "")
-                text = opt.get("text", "")
-                lines.append(f"- {label}. {text}")
+            for opt in q["options"]:
+                if isinstance(opt, dict):
+                    lines.append(f"- {opt.get('label', '')}. {opt.get('text', '')}")
+                else:
+                    lines.append(f"- {opt}")
 
-        # 答案
-        answer = q.get("answer", "")
-        if answer:
-            lines.extend(["", f"**答案**：{answer}"])
+        if q["answer"]:
+            lines.extend(["", f"**答案**：{q['answer']}"])
 
-        # 解析
-        explanation = q.get("explanation", "")
-        if explanation:
-            lines.extend(["", f"**解析**：{explanation}"])
+        if q["explanation"]:
+            lines.extend(["", f"**解析**：{q['explanation']}"])
 
         lines.extend(["", "---", ""])
 
@@ -227,19 +252,14 @@ def main():
     # 确定学科
     subject = args.subject or args.request[:30]
 
-    # 数量控制：将用户指定的题数注入 request 文本
-    if args.count > 0:
-        count_hint = f"（目标出题数：{args.count} 道，按比例缩放标准题数）"
-        if count_hint not in args.request:
-            args.request = f"{args.request} {count_hint}"
-    elif args.count == 0:
-        # 尝试从 request 中提取数字
+    # 数量控制：--count 直接作为引擎 limit 参数（textbook/knowledge=目标总题数，
+    # reject=处理题数）。此前只把数字拼进 request 文本，引擎强制 45×知识点，提示无效。
+    if args.count == 0:
+        # 尝试从 request 中提取数字（"出5道"、"10个"）
         import re
-        count_match = re.search(r'(\d+)\s*道', args.request)
+        count_match = re.search(r'(\d+)\s*[道个题]', args.request)
         if count_match:
-            count_hint = f"（目标出题数：{count_match.group(1)} 道，按比例缩放标准题数）"
-            if count_hint not in args.request:
-                args.request = f"{args.request} {count_hint}"
+            args.count = int(count_match.group(1))
 
     print(f"📋 出题需求：{args.request}")
     print(f"🔧 出题模式：{args.mode}")
@@ -277,6 +297,7 @@ def main():
             user_request=args.request,
             source_files=source_files if source_files else None,
             mode=args.mode,
+            limit=args.count,
         )
     except Exception as e:
         print(f"❌ 出题执行失败：{e}")
@@ -286,7 +307,11 @@ def main():
 
     # 提取结果
     questions = state.get("generated_questions", [])
-    batch_id = state.get("current_batch_id", "no_batch")
+    batch_id = state.get("current_batch_id") or ""
+    if not batch_id:
+        # 无 MySQL / 未入库时用时间戳兜底，避免输出文件名为 questions_.json 相互覆盖
+        import time
+        batch_id = f"local_{time.strftime('%m%d%H%M%S')}"
     history = state.get("history", [])
     errors = state.get("errors", [])
 

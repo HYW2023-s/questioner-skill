@@ -10,6 +10,7 @@
 import json
 import uuid
 from llm_client import chat
+from config.apikey import GENERATION_MODEL
 
 TYPE_OUTPUT_FORMATS = {
     "single_choice": '{"type":"single_choice","difficulty":"junior","subject":"知识点","content":{"stem":"题干","options":[{"label":"A","text":"..."},{"label":"B","text":"..."},{"label":"C","text":"..."},{"label":"D","text":"..."}]},"answer":{"correct":"A"},"explanation":"解析","images":[]}',
@@ -115,7 +116,7 @@ def rewrite_one_rejected(question: dict, suggestion: str, analysis: dict) -> dic
         try:
             response = chat(
                 [{"role": "user", "content": prompt}],
-                temperature=0.7, max_tokens=2500, json_mode=False, model="deepseek-v4-pro",
+                temperature=0.7, max_tokens=2500, json_mode=False, model=GENERATION_MODEL,
             )
             result = json.loads(response)
 

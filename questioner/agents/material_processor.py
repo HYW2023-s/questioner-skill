@@ -112,6 +112,11 @@ def _extract_text(filepath: str) -> str:
         except Exception as e:
             print(f"  ⚠️ PDF 提取失败 {filepath}: {e}")
             return ""
+        # 扫描版 PDF 检测：整本书提取不到文字说明没有文字层，需要先 OCR
+        if len(text.strip()) < 200:
+            print(f"  ⚠️ {filepath}: 仅提取到 {len(text.strip())} 字符，"
+                  f"疑似扫描版 PDF（无文字层），无法出题。请先 OCR 转文字版。")
+            return ""
         return text
 
     elif filepath.endswith(".docx"):
@@ -155,7 +160,11 @@ def _extract_text(filepath: str) -> str:
 def _extract_knowledge_points(text: str, source: str) -> list[dict]:
     """从课本文本中提取知识点。"""
     # 分段处理（过长文本截断）
-    chunks = [text[i:i+6000] for i in range(0, min(len(text), 24000), 6000)]
+    MAX_CHARS = 24000
+    if len(text) > MAX_CHARS:
+        print(f"  ⚠️ {source}: 文本 {len(text)} 字符，仅处理前 {MAX_CHARS} 字符"
+              f"（约{MAX_CHARS*100//len(text)}%），后续内容不会提取知识点")
+    chunks = [text[i:i+6000] for i in range(0, min(len(text), MAX_CHARS), 6000)]
 
     all_kps = []
     for i, chunk in enumerate(chunks):

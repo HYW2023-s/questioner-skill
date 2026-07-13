@@ -2,6 +2,7 @@
 import json
 from state import QuestionerState
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 
 DIFFICULTY_JUDGE_PROMPT = """你是中小学AI竞赛题目难度与知识点评估专家。
 
@@ -68,23 +69,20 @@ def difficulty_judge_node(state: QuestionerState) -> dict:
         ct = q.get("curriculum_theme", "unknown")
         curriculum[ct] = curriculum.get(ct, 0) + 1
 
-    # 加载知识库标签
-    import pymysql
+    # 加载知识库标签（此前用 pymysql+MYSQL_PASSWORD 环境变量且缺 import os，
+    # 一直静默失败——统一改走 database.get_connection）
+    from database import get_connection
     all_tags = []
-    conn = None
     try:
-        conn = pymysql.connect(host="localhost", port=3306, user="root", password=os.environ.get("MYSQL_PASSWORD", ""), database="questioner")
-        with conn.cursor() as cur:
-            cur.execute("SELECT tag_name FROM knowledge_tags ORDER BY tag_name")
-            all_tags = [r[0] for r in cur.fetchall()]
-    except Exception:
-        pass
-    finally:
-        if conn:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        conn = get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT tag_name FROM knowledge_tags ORDER BY tag_name")
+                all_tags = [r[0] for r in cur.fetchall()]
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[difficulty_judge] 加载 knowledge_tags 失败: {e}")
 
     q_summary = []
     for q in questions:
@@ -107,7 +105,7 @@ def difficulty_judge_node(state: QuestionerState) -> dict:
     try:
         response = chat(
             [{"role": "system", "content": DIFFICULTY_JUDGE_PROMPT}, {"role": "user", "content": prompt}],
-            temperature=0.3, max_tokens=2000, json_mode=False, model="deepseek-v4-pro",
+            temperature=0.3, max_tokens=2000, json_mode=False, model=EVALUATION_MODEL,
         )
         result = json.loads(response)
         report = result.get("difficulty_report", result)
@@ -116,29 +114,22 @@ def difficulty_judge_node(state: QuestionerState) -> dict:
         report = {"overall_score": 0, "issues": [f"JSON解析失败 raw={response[:200]}"], "suggestions": []}
         tag_corrections = []
 
-    # 应用 tag_corrections 到数据库（复用连接）
+    # ★ 应用 tag_corrections：judge 在 storage 之前运行，题目尚未入库，
+    # 此前 UPDATE questions 表永远改不到任何行（且缺 import os 导致连接从未成功）。
+    # 改为直接修正内存中的题目，由后续 storage 节点带正确标签入库。
+    applied = 0
     if tag_corrections:
-        conn2 = None
-        try:
-            conn2 = pymysql.connect(host="localhost", port=3306, user="root", password=os.environ.get("MYSQL_PASSWORD", ""), database="questioner")
-            with conn2.cursor() as cur:
-                for tc in tag_corrections:
-                    qid = tc.get("question_id")
-                    correct = tc.get("correct_tag")
-                    if qid and correct and correct != "null":
-                        cur.execute("UPDATE questions SET knowledge_tag=%s WHERE id=%s", (correct, qid))
-                conn2.commit()
-        except Exception:
-            pass
-        finally:
-            if conn2:
-                try:
-                    conn2.close()
-                except Exception:
-                    pass
+        valid_tags = set(all_tags)
+        q_by_id = {q.get("id"): q for q in questions if isinstance(q, dict)}
+        for tc in tag_corrections:
+            qid = tc.get("question_id")
+            correct = tc.get("correct_tag")
+            if qid in q_by_id and correct and correct != "null" and (not valid_tags or correct in valid_tags):
+                q_by_id[qid]["knowledge_tag"] = correct
+                applied += 1
 
     return {
         "difficulty_report": report,
-        "tag_corrections_count": len(tag_corrections),
-        "history": [f"difficulty_judge: 批次评价完成, 得分 {report.get('overall_score', '?')}, 标签修正 {len(tag_corrections)} 题"],
+        "tag_corrections_count": applied,
+        "history": [f"difficulty_judge: 批次评价完成, 得分 {report.get('overall_score', '?')}, 标签修正 {applied} 题"],
     }

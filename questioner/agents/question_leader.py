@@ -2,6 +2,7 @@
 import json
 from state import QuestionerState
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 
 QUESTION_LEADER_PROMPT = """你是中小学竞赛题目小组长。你具备跨学科出题能力，可以处理任意学科的知识点。
 
@@ -111,7 +112,7 @@ def question_leader_node(state: QuestionerState) -> dict:
 
     response = chat(
         [{"role": "system", "content": QUESTION_LEADER_PROMPT}, {"role": "user", "content": prompt}],
-        temperature=0.5, max_tokens=2000, json_mode=False, model="deepseek-v4-pro",
+        temperature=0.5, max_tokens=2000, json_mode=False, model=EVALUATION_MODEL,
     )
 
     kp_count = max(len(kps), 1)
@@ -136,6 +137,19 @@ def question_leader_node(state: QuestionerState) -> dict:
     }
 
     total = 45 * kp_count
+
+    # ★ 用户指定目标题数时按比例缩放（run_pipeline(limit=N)），避免大文件失控
+    target_total = state.get("target_total", 0) or 0
+    if target_total > 0 and target_total < total:
+        ratio = target_total / total
+        for qtype, spec in plan.items():
+            spec["count"] = max(1, round(spec["count"] * ratio))
+        total = sum(spec["count"] for spec in plan.values())
+        return {
+            "question_plan": plan,
+            "history": [f"question_leader: 规划 {total} 道题（目标{target_total}，按比例缩放）"],
+        }
+
     return {
         "question_plan": plan,
         "history": [f"question_leader: 规划 {total} 道题（{kp_count}知识点×45）"],

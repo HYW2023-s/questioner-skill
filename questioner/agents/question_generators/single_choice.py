@@ -2,8 +2,15 @@
 import json
 import uuid
 from llm_client import chat
+from config.apikey import GENERATION_MODEL
 
-SINGLE_CHOICE_PROMPT = """你是中小学AI竞赛单选题出题专家。根据考点生成高质量单选题。
+SINGLE_CHOICE_PROMPT = """
+## ★★★ 学科自适应（最高优先级，先于以下全部规则）★★★
+先判断【考点】属于哪个学科：
+- 考点属于人工智能 / 机器学习 / AI 领域 → 严格执行下方所有"与 AI 相关"的要求
+- 考点属于其他学科（生物 / 物理 / 化学 / 历史 / 地理 / 语文 / 英语等）→ 忽略全部 AI 相关要求，按该学科本身的知识与思维方式出题，绝不强行插入 AI、神经网络、机器学习、梯度下降、损失函数等内容
+- 数学×AI 类考点仍按 AI 领域处理（数学知识需绑定 AI 场景）
+你是中小学竞赛单选题出题专家。根据考点生成高质量单选题。
 
 ★★★ 知识范围（扩展版）★★★
 你可以处理三类知识：
@@ -67,7 +74,7 @@ SINGLE_CHOICE_PROMPT = """你是中小学AI竞赛单选题出题专家。根据�
 2. 4个选项（A/B/C/D），干扰项需有合理性
 3. 标注考察维度（人智观念/技术实现/智能思维/伦理责任）
 4. 提供解析说明
-5. 题目必须与人工智能强相关
+5. 题目必须紧扣考点所属学科（仅当考点属于 AI 领域时才要求与 AI 强相关）
 6. difficulty 字段必须是调用方指定的学段，不可自行修改
 
 输出JSON：
@@ -124,7 +131,7 @@ def generate_single_choice(knowledge_point: dict, difficulty: str,
                 {"role": "system", "content": p},
                 {"role": "user", "content": prompt},
             ],
-            temperature=0.8, max_tokens=2000, json_mode=False, model="deepseek-v4-pro",  # DeepSeek V4 Pro
+            temperature=0.8, max_tokens=2000, json_mode=False, model=GENERATION_MODEL,  # DeepSeek V4 Pro
         )
 
         try:

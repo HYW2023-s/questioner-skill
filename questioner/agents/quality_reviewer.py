@@ -2,9 +2,17 @@
 import json
 from state import QuestionerState
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 from config.settings import MAX_RETRY_COUNT
 
 QUALITY_REVIEW_PROMPT = """你是中小学AI竞赛题目质量评估专家。评估每道题目的质量。
+
+## ★★★ 学科自适应（最高优先级）★★★
+先判断题目所属学科，据此调整评估标准：
+- AI / 人工智能学科 → 执行下方全部标准，含 AI 相关性一票否决
+- 非 AI 学科（生物 / 历史 / 物理 / 化学 / 语文等）→ 【不执行 AI 相关性一票否决】；把"AI相关性"维度替换为"学科科学准确性"（概念、史实、公式是否正确），其余维度照常评估
+- 数学×AI 学科 → 按下方数学题规则（单向映射检验，不执行一票否决）
+
 
 ★ 审核不通过时，必须在 issues 里详细说明原因和改进建议，方便后续二次生成。
 
@@ -83,7 +91,7 @@ def quality_reviewer_node(state: QuestionerState) -> dict:
                 response = chat(
                     [{"role": "system", "content": QUALITY_REVIEW_PROMPT},
                      {"role": "user", "content": prompt}],
-                    temperature=0.3, max_tokens=1500, json_mode=False, model="deepseek-v4-pro", timeout=120,
+                    temperature=0.3, max_tokens=1500, json_mode=False, model=EVALUATION_MODEL, timeout=120,
                 )
                 result = json.loads(response)
                 if isinstance(result, dict):

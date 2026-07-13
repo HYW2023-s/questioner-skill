@@ -18,8 +18,9 @@ def run_pipeline(user_request: str, source_files: list[str] | None = None,
     Args:
         user_request: 需求描述
         source_files: 文件路径列表
-        mode: "auto"/"textbook"/"rewrite"/"knowledge"/"reject"
-        limit: 限制处理数量（仅 reject 模式使用，0=全部）
+        mode: "auto"/"textbook"/"rewrite"/"knowledge"/"reject"/"philosophy"
+        limit: 限制数量。reject 模式=处理题数；textbook/knowledge 模式=目标总题数
+               （0=按每知识点45题标准）
     """
     log.info("开始出题流程", user_request=user_request[:100],
              files_count=len(source_files or []), mode=mode)
@@ -43,6 +44,7 @@ def run_pipeline(user_request: str, source_files: list[str] | None = None,
         "generated_questions": [],
         "review_results": [],
         "current_batch_id": "",
+        "target_total": limit if mode in ("textbook", "knowledge") else 0,
         "status": "processing",
         "next_agent": "",
         "instruction": "",
@@ -140,11 +142,12 @@ def _detect_mode(files: list[str], request: str) -> str:
 
 def _run_rewrite(state: dict) -> dict:
     """改写模式：Python 直连管线（不经过 LangGraph）。"""
-    import re, json, uuid, pymysql
+    import json, uuid
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from agents.storage import create_batch, save_question, finalize_batch
     from agents.material_processor import material_processor_node
     from llm_client import chat, BalanceError
+    from config.apikey import GENERATION_MODEL
 
     # 1. 解析题目
     mp_result = material_processor_node(state)
@@ -165,7 +168,7 @@ def _run_rewrite(state: dict) -> dict:
         for _ in range(2):
             try:
                 resp = chat([{"role":"user","content":prompt}], temperature=0.7, max_tokens=2000,
-                          json_mode=False, model="deepseek-v4-pro")
+                          json_mode=False, model=GENERATION_MODEL)
                 result = json.loads(resp)
                 new_q = result if "questions" not in result else result["questions"][0]
                 new_q["id"] = uuid.uuid4().hex[:8]
@@ -199,15 +202,22 @@ def _run_rewrite(state: dict) -> dict:
             except:
                 pass
 
-    # 3. 入库
-    conn = pymysql.connect(host='localhost',port=3306,user='root',password=os.environ.get('MYSQL_PASSWORD', ''),database='questioner')
-    batch_id = create_batch(f"改写-{time.strftime('%H%M')}", "contest_reference", {})
+    # 3. 入库（save_question 内部自行管理连接；无 MySQL 时降级为仅内存返回）
+    try:
+        batch_id = create_batch(f"改写-{time.strftime('%H%M')}", "contest_reference", {})
+    except Exception as e:
+        batch_id = f"nodb_{time.strftime('%m%d%H%M%S')}"
+        log.warning(f"MySQL不可用，跳过入库: {str(e)[:80]}")
+        return {"generated_questions": all_qs, "current_batch_id": batch_id,
+                "history": [f"rewrite: {len(all_qs)} 题生成完成（MySQL不可用，未入库）"]}
     saved = 0
     for q in all_qs:
-        try: save_question(batch_id, q); saved += 1
-        except: pass
+        try:
+            save_question(batch_id, q)
+            saved += 1
+        except Exception as e:
+            log.error(f"改写入库失败 {q.get('id','?')}: {str(e)[:100]}")
     finalize_batch(batch_id, total=len(all_qs), passed=saved)
-    conn.commit(); conn.close()
 
     return {"generated_questions": all_qs, "current_batch_id": batch_id,
             "history": [f"rewrite: {saved}/{len(all_qs)} 题入库"]}
@@ -269,37 +279,60 @@ def _run_reject(state: dict, limit: int = 0) -> dict:
 
     all_qs = []
     stats = {"success": 0, "failed": 0, "reimaged": 0}
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    lock = threading.Lock()
+    done_counter = [0]
 
-    for i, q in enumerate(all_questions):
-        if i > 0:
-            time.sleep(0.1)
+    # 无具体评委反馈时（占位 suggestion），跳过 LLM 分析直接走通用改造策略
+    PLACEHOLDER_SUGGESTION = "quality_pass=0，需改造优化"
+    DEFAULT_ANALYSIS = {
+        "strategy": "general_rewrite",
+        "action_items": ["优化题干表述和选项设计，修正可能的科学性问题"],
+        "image_action": "keep", "difficulty_adjust": None,
+        "summary": "无具体驳回原因，做整体优化改造",
+    }
 
-        # ① 分析
-        analysis = analyze_rejection(q, q["suggestion"])
+    def process_one(q):
+        # ① 分析（占位反馈直接用默认策略，省一次 LLM 调用）
+        if q["suggestion"] == PLACEHOLDER_SUGGESTION:
+            analysis = dict(DEFAULT_ANALYSIS)
+        else:
+            analysis = analyze_rejection(q, q["suggestion"])
         if not analysis:
-            stats["failed"] += 1
-            continue
-
+            return None
         # ② 改造
         new_q = rewrite_one_rejected(q, q["suggestion"], analysis)
         if not new_q:
-            stats["failed"] += 1
-            continue
-
-        # ③ 增量入库（不删旧题）
+            return None
         new_q["id"] = uuid.uuid4().hex[:8]
         new_q["source"] = f"rejected_rewrite:{q['id']}"
         new_q["quality_pass"] = 1
-        try:
-            save_question(batch_id, new_q)
-            all_qs.append(new_q)
-            stats["success"] += 1
-        except Exception as e:
-            stats["failed"] += 1
-            log.error(f"入库失败 {new_q['id'][:8]}: {e}")
+        return new_q
 
-        if (i + 1) % 20 == 0:
-            log.info(f"驳回改造进度: {i+1}/{len(all_questions)}, 成功 {stats['success']}")
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futures = {ex.submit(process_one, q): q for q in all_questions}
+        for f in as_completed(futures):
+            try:
+                new_q = f.result()
+            except Exception as e:
+                new_q = None
+                log.error(f"驳回改造异常: {str(e)[:150]}")
+            with lock:
+                done_counter[0] += 1
+                if new_q:
+                    # ③ 增量入库（不删旧题）
+                    try:
+                        save_question(batch_id, new_q)
+                        all_qs.append(new_q)
+                        stats["success"] += 1
+                    except Exception as e:
+                        stats["failed"] += 1
+                        log.error(f"入库失败 {new_q['id'][:8]}: {e}")
+                else:
+                    stats["failed"] += 1
+                if done_counter[0] % 20 == 0:
+                    log.info(f"驳回改造进度: {done_counter[0]}/{len(all_questions)}, 成功 {stats['success']}")
 
     finalize_batch(batch_id, total=stats["success"], passed=stats["success"])
 

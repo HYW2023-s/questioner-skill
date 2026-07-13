@@ -4,6 +4,7 @@
 import json
 import uuid
 from llm_client import chat
+from config.apikey import GENERATION_MODEL
 
 # ── 提示词 ──────────────────────────────────────────────
 
@@ -144,7 +145,7 @@ def generate_philosophy_questions(topic: dict, count_per_level: int = 2) -> list
                     {"role": "system", "content": PHILOSOPHY_PROMPT},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.7, json_mode=False, model="deepseek-v4-pro",
+                temperature=0.7, json_mode=False, model=GENERATION_MODEL,
                 max_tokens=3000,
             )
             resp = resp.strip()

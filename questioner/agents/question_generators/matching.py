@@ -3,6 +3,7 @@ import json
 import random
 import uuid
 from llm_client import chat
+from config.apikey import GENERATION_MODEL
 
 
 def _shuffle_right_items(question: dict) -> dict:
@@ -73,7 +74,13 @@ def _shuffle_right_items(question: dict) -> dict:
 
     return question
 
-MATCHING_PROMPT = """你是中小学AI竞赛连线题出题专家。生成高质量连线/匹配题。
+MATCHING_PROMPT = """
+## ★★★ 学科自适应（最高优先级，先于以下全部规则）★★★
+先判断【考点】属于哪个学科：
+- 考点属于人工智能 / 机器学习 / AI 领域 → 严格执行下方所有"与 AI 相关"的要求
+- 考点属于其他学科（生物 / 物理 / 化学 / 历史 / 地理 / 语文 / 英语等）→ 忽略全部 AI 相关要求，按该学科本身的知识与思维方式出题，绝不强行插入 AI、神经网络、机器学习、梯度下降、损失函数等内容
+- 数学×AI 类考点仍按 AI 领域处理（数学知识需绑定 AI 场景）
+你是中小学竞赛连线题出题专家。生成高质量连线/匹配题。
 
 ★★★ 知识范围（扩展版）★★★（注意：以下范式示例仅为格式参考，不能所有题目照抄示例，每道题要有不同的场景和参数）
 你可以处理三类知识：人工智能 / 开源硬件 / AI相关数学。数学知识必须与AI场景绑定。
@@ -114,7 +121,7 @@ MATCHING_PROMPT = """你是中小学AI竞赛连线题出题专家。生成高质
 1. 左边5-8个选项，右边同样数量选项，一一配对
 2. 左右两侧的选项描述要有区分度，不能模糊
 3. 右侧选项必须用不同表述方式，不能直接照搬左侧的对应概念
-4. 题目必须与人工智能强相关
+4. 题目必须紧扣考点所属学科（仅当考点属于 AI 领域时才要求与 AI 强相关）
 5. 可设计少量干扰：如果左右数量相同，则每个右项只匹配一个左项
 
 输出JSON：
@@ -182,7 +189,7 @@ def generate_matching(knowledge_point: dict, difficulty: str, count: int = 1) ->
         p = MATCHING_PROMPT.replace("{qid}", qid)
         response = chat(
             [{"role": "system", "content": p}, {"role": "user", "content": prompt}],
-            temperature=0.8, max_tokens=2500, json_mode=False, model="deepseek-v4-pro",  # DeepSeek V4 Pro
+            temperature=0.8, max_tokens=2500, json_mode=False, model=GENERATION_MODEL,  # DeepSeek V4 Pro
         )
         try:
             result = json.loads(response)

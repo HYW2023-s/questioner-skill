@@ -132,9 +132,6 @@ def chat(messages: list[dict], temperature: float = 0.7,
         model: None=默认BAILIAN_MODEL(qwen-max)。指定则覆盖。
         json_mode: True时百炼用response_format json_object，DeepSeek用正则提取。
     """
-    import re
-
-    # ★ 默认模型为 DeepSeek V4 Pro（百炼网络不稳定时备用 qwen-max）
     actual_model = model or BAILIAN_MODEL
     is_bailian = "qwen" in actual_model
 
@@ -154,39 +151,80 @@ def chat(messages: list[dict], temperature: float = 0.7,
 
     for attempt in range(5):
         result = _api_call(api_url, api_key, body, timeout=timeout)
-        content = result["choices"][0]["message"]["content"]
+        choice = result["choices"][0]
+        content = choice["message"]["content"]
 
         if not content or not content.strip():
-            log.warning(f"API 返回空串，重试 {attempt+1}/5", attempt=attempt + 1)
+            # ★ 推理模型（deepseek-v4-pro）的 reasoning token 计入 max_tokens：
+            # finish_reason=length 且 content 为空 = 推理吃光了额度。
+            # 空重试同样的请求大概率再次失败，必须加大 max_tokens。
+            finish = choice.get("finish_reason", "")
+            reasoning_len = len(choice["message"].get("reasoning_content") or "")
+            if finish == "length" or reasoning_len > 0:
+                body["max_tokens"] = min(body.get("max_tokens", 4096) * 2, 16384)
+                log.warning(
+                    f"content为空(推理耗尽max_tokens)，加倍重试 {attempt+1}/5",
+                    finish_reason=finish, new_max_tokens=body["max_tokens"],
+                )
+            else:
+                log.warning(f"API 返回空串，重试 {attempt+1}/5", attempt=attempt + 1)
             continue
 
-        # json_mode: 百炼json_object直接返回，DeepSeek需要正则提取
-        # ★ 注意：百炼 json_object 对三层以上嵌套JSON有拍平问题
-        # 复杂嵌套场景（generator）应使用 json_mode=False + 正则提取
-        if json_mode:
-            if is_bailian:
-                # 百炼 response_format json_object 直接返回 JSON 字符串
-                # 仅适用于简单嵌套JSON（splitter/question_leader/reviewer）
-                return content
-            # DeepSeek: 正则提取（去掉可能的markdown包裹）
-            cleaned = re.sub(r'^```(?:json)?\s*\n?', '', content.strip())
-            cleaned = re.sub(r'\n?```\s*$', '', cleaned)
-            match = re.search(r'\{[\s\S]*\}', cleaned)
-            if match:
-                return match.group()
-            log.warning("json_mode: 正则未提取到JSON，返回原文")
-        else:
-            # 非 json_mode: 尝试正则提取 JSON（去掉 markdown 包裹）
-            # 适用于百炼/DeepSeek 自由输出但预期 JSON 的场景
-            cleaned = re.sub(r'^```(?:json)?\s*\n?', '', content.strip())
-            cleaned = re.sub(r'\n?```\s*$', '', cleaned)
-            match = re.search(r'\{[\s\S]*\}', cleaned)
-            if match:
-                return match.group()
+        # 百炼 json_object 直接返回 JSON 字符串（仅适合两层以内嵌套）
+        if json_mode and is_bailian:
+            return content
 
-        return content
+        # 其余情况：从自由输出中提取 JSON（对象或数组），提不到则原样返回
+        extracted = _extract_json(content)
+        return extracted if extracted else content
 
     return ""
+
+
+def _extract_json(content: str) -> str | None:
+    """从 LLM 自由输出中提取 JSON。支持对象 {...} 和数组 [...]，
+    自动去掉 markdown 代码块包裹和 JSON 前后的多余文字。"""
+    import re
+
+    cleaned = re.sub(r'^```(?:json)?\s*\n?', '', content.strip())
+    cleaned = re.sub(r'\n?```\s*$', '', cleaned)
+
+    # 找到第一个 { 或 [，从那里开始做括号配对扫描（忽略字符串内部的括号）
+    start = None
+    for i, ch in enumerate(cleaned):
+        if ch in '{[':
+            start = i
+            break
+    if start is None:
+        return None
+
+    open_ch = cleaned[start]
+    close_ch = '}' if open_ch == '{' else ']'
+    depth = 0
+    in_str = False
+    escape = False
+    for i in range(start, len(cleaned)):
+        ch = cleaned[i]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == '\\':
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in '{[':
+            depth += 1
+        elif ch in '}]':
+            depth -= 1
+            if depth == 0:
+                return cleaned[start:i + 1]
+
+    # 括号未闭合（输出被截断）：退回贪婪匹配，交给调用方报错
+    m = re.search(r'[\{\[][\s\S]*[\}\]]', cleaned)
+    return m.group() if m else None
 
 
 def chat_with_vision(messages: list[dict], temperature: float = 0.7,

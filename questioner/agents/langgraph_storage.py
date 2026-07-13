@@ -53,7 +53,17 @@ def storage_node(state: QuestionerState) -> dict:
     batch_id = state.get("current_batch_id", "")
     if not batch_id:
         user_request = state.get("user_request", "出题")[:30]
-        batch_id = create_batch(f"LangGraph出题-{time.strftime('%H%M')}", "knowledge_point", {})
+        try:
+            batch_id = create_batch(f"LangGraph出题-{time.strftime('%H%M')}", "knowledge_point", {})
+        except Exception as e:
+            # ★ 无 MySQL 优雅降级：题目保留在 state 中，由调用方（如 skill 脚本）导出 JSON/MD
+            batch_id = f"nodb_{time.strftime('%m%d%H%M%S')}"
+            _fill_annotations(questions, state)
+            return {
+                "current_batch_id": batch_id,
+                "history": [f"storage: MySQL不可用({str(e)[:60]})，跳过入库，"
+                            f"{len(questions)} 题保留在内存（batch={batch_id}）"],
+            }
         state["current_batch_id"] = batch_id
 
     # ★ 入库前补全标注

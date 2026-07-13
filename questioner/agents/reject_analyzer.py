@@ -11,6 +11,7 @@
 
 import json
 from llm_client import chat
+from config.apikey import EVALUATION_MODEL
 
 REJECT_ANALYZE_PROMPT = """你是AI竞赛题目审核专家。分析以下驳回记录，输出改造策略。
 
@@ -93,7 +94,7 @@ def analyze_rejection(question: dict, suggestion: str) -> dict | None:
                     {"role": "system", "content": REJECT_ANALYZE_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.3, max_tokens=500, json_mode=False, model="deepseek-v4-pro",
+                temperature=0.3, max_tokens=500, json_mode=False, model=EVALUATION_MODEL,
             )
             result = json.loads(response)
             result.setdefault("strategy", "general_rewrite")

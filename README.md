@@ -1,223 +1,151 @@
-# Questioner Skill — AI 自动出题系统
+<div align="center">
 
-一个 Claude Code Skill。说句话，它就帮你出题——不限于 AI、数学、编程，**任意学科，一句话出题**。
+# Questioner — 一句话，出一整套题
 
-## 为什么做这个
+<img src="assets/readme-illustrations/hero.png" width="720" alt="一句话，出一整套题">
 
-出题是件费时费力的事。一套覆盖多知识点、多题型、多难度的卷子，人工出至少半天。而普通的"让 ChatGPT 出几道题"又太粗糙——题型单一、难度跑偏、没有质量把关。
+**对 AI 说一句话，几十秒后拿到一整套带答案、带解析、分好难度的题目。任意学科。**
 
-Questioner Skill 把一套完整的**多 Agent 协作出题引擎**打包成 Claude Code Skill。它不只是调一次 LLM，而是模拟了一个出题团队的工作流程：有人规划、有人出题、有人审核、有人评判。最后输出结构化的 JSON + 可读的 Markdown。
+遵循 Agent Skills 标准 · 可在 Claude Code / Codex / Cursor 等任意 skills-compatible runtime 使用
 
-## 架构
+</div>
+
+---
+
+## 这是什么
+
+Questioner 是一个自动出题的 Agent Skill。你不用写 prompt、不用手动挑题型，只要像跟人说话一样告诉它：
+
+> 「出 5 道初中难度的机器学习单选题」
+> 「根据这份教材 PDF 出一套题」
+> 「把这个旧题库翻新一遍」
+
+它就会帮你产出**成套**的题目——不是随手几道，而是覆盖多种题型、分好难度、每道都带标准答案和解析。
+
+和「让 ChatGPT 出几道题」的区别在于：普通 AI 出题是一次性的、题型单一、没人把关质量；Questioner 背后是一个**分工协作的出题团队**，有规划、有出题、有审核、有评判。
+
+## 它好在哪
+
+### 👥 一个出题团队，不是一次问答
+
+<div align="center">
+<img src="assets/readme-illustrations/team.png" width="680" alt="多 Agent 协作流水线">
+</div>
+
+出题被拆成一条流水线：**规划**（定题型、难度、数量）→ **出题** → **审核**（不合格的自动回炉重做）→ **评判**（校准难度、打标签）。每个环节由专门的 Agent 负责，题目一站站被打磨，而不是一次生成就交差。
+
+### 📚 任意学科都能出
+
+<div align="center">
+<img src="assets/readme-illustrations/subjects.png" width="680" alt="任意学科自适应">
+</div>
+
+同一套引擎，喂什么学科出什么学科的题。数学、生物、历史、编程、语文……它会先判断学科，再用该学科的知识和思维方式出题，**不会把生物题硬塞进 AI 概念**。人工智能、数学、开源硬件三个方向做了深度调优，其余学科靠 LLM 通用能力自适应。
+
+### 📦 拿到就能用的成套输出
+
+每次出题同时产出两份文件：结构化的 **JSON**（可导入其他系统）和可读的 **Markdown**（题干、选项、答案、解析一目了然）。
+
+## 效果长这样
+
+你说：
 
 ```
-用户一句话
-  │
-  ▼
-┌──────────────────────────────────────────────────┐
-│              Questioner Skill (入口)               │
-│  解析需求 → 检测模式 → 加载配置 → 调用引擎        │
-└──────────────────────┬───────────────────────────┘
-                       │
-                       ▼
-┌──────────────────────────────────────────────────┐
-│          LangGraph 多 Agent 协作引擎               │
-│                                                    │
-│  ┌──────────────┐    ┌──────────────────┐         │
-│  │ team_leader  │───▶│knowledge_splitter│         │
-│  │  指挥家       │    │  知识点拆分        │         │
-│  │  一次规划     │    │  单知识点快速路径   │         │
-│  │  全流程       │    │  + LLM兜底        │         │
-│  └──────┬───────┘    └────────┬─────────┘         │
-│         │                     │                    │
-│         ▼                     ▼                    │
-│  ┌──────────────┐    ┌──────────────────┐         │
-│  │question_leader│◀──│knowledge_points  │         │
-│  │  出题规划     │    │  知识点列表        │         │
-│  │  强制45题/kp  │    └──────────────────┘         │
-│  │  规则兜底     │                                  │
-│  └──────┬───────┘                                  │
-│         │                                           │
-│         ▼                                           │
-│  ┌──────────────────────────────────────┐          │
-│  │         sub_router（确定性路由）       │          │
-│  │  优先级状态机，非 LLM 调用            │          │
-│  │  防死循环：max_rounds 硬上限          │          │
-│  └──┬──────────┬──────────┬─────────────┘          │
-│     │          │          │                         │
-│     ▼          ▼          ▼                         │
-│  ┌──────┐ ┌────────┐ ┌───────┐                     │
-│  │generator│ │reviewer│ │image  │                    │
-│  │ 出题    │ │ 审核    │ │ 配图   │                   │
-│  │ 8并发   │ │ 10并发  │ │(暂停)  │                   │
-│  │ 20题/批 │ │ 10题/批 │ │       │                    │
-│  └──┬───┘ └───┬────┘ └───────┘                     │
-│     │         │                                      │
-│     └────┬────┘                                      │
-│          │ 不通过 → regenerate_hint → 重生成(最多1次)│
-│          ▼                                           │
-│  ┌──────────────┐    ┌──────────────────┐          │
-│  │    judge     │───▶│    storage       │          │
-│  │  难度评判    │    │  入库+字段补全    │          │
-│  │  标签审查    │    │  幂等去重         │          │
-│  └──────────────┘    └──────────────────┘          │
-│                                                    │
-└────────────────────────────────────────────────────┘
+出 3 道关于光合作用的题目，高中生物难度
 ```
 
-### 为什么用 LangGraph
+拿到（Markdown 节选）：
 
-| 特性 | 说明 |
-|------|------|
-| **状态驱动** | `QuestionerState` TypedDict 贯穿全流程，每个节点读写同一份状态，天然支持并行节点结果合并 |
-| **自定义 Reducer** | `ided_add` 按 ID 幂等合并题目列表，多 generator 并发写入不重复 |
-| **确定性路由** | `_sub_router` 是纯规则的状态机（非 LLM），不会产生"模型幻觉路由" |
-| **防死循环** | `max_rounds` 硬上限，generate ↔ review 循环不会无限跑 |
-| **LLM 规则兜底** | `team_leader` 和 `question_leader` 都有规则 fallback，JSON 解析失败不阻塞 |
-| **可观测** | `history` 字段记录每一步执行日志，`WorkflowLogger` 输出 JSONL + summary + report |
+```markdown
+## 第 2 题 — 判断题（高中）
 
-### 16 个 Agent 各司其职
+题干：在光合作用中，光反应必须在有光的条件下进行，
+      而暗反应只能在黑暗条件下进行。
 
-| Agent | 职责 | 关键能力 |
-|-------|------|---------|
-| **team_leader** | 指挥家：一次性规划全流程 | LLM 规划 + 规则兜底，输出可并发执行的 Agent 列表 |
-| **material_processor** | 教材解析 | PDF/DOCX → 结构化知识点 |
-| **knowledge_splitter** | 知识点拆分 | 单知识点快速路径 + LLM 兜底，表格每行一个考点 |
-| **question_leader** | 出题规划 | **强制** `kp_count × 45` 题，不受 LLM 不稳定性影响 |
-| **generator** | 出题生成 | 8 并发 × 20 题/批，7 种题型各有一个专用生成器 |
-| **reviewer** | 质量评审 | 20 并发单题审核，不通过附 `regenerate_hint` 明确修改方向 |
-| **judge** | 难度评判 | 5 级认知层次校验 + 知识标签审查 |
-| **storage** | 入库 | 幂等去重 + `difficulty_tier` / `knowledge_tag` / `quality_score` 自动补全 |
-| **dedup_checker** | 去重 | Embedding（MySQL 持久化）→ 三层漏斗 → LLM 终判 |
-| **reject_analyzer** | 驳回分析 | 分析评委反馈，输出改造方向 |
-| **reject_rewriter** | 驳回改造 | 根据分析结果逐题改造 |
-| **philosophy_generator** | 哲学出题 | 3 并发，小/初/高各 2 题/话题 |
-| **philosophy_reviewer** | 哲学审核 | 三必查：辩证空间 + 多角度分析 + AI场景落地 |
-| **image_generator** | 配图 | 已全局暂停（API key 已关闭） |
-| **pipeline_dedup** | 管线去重 | 入库后自动增量去重 |
-| **excel_importer** | Excel 导入 | 竞赛题库批量解析 |
+答案：False
 
-## 五条出题管线
-
-| 管线 | 模式 | 输入 | 处理什么问题 |
-|------|------|------|------------|
-| **Graph A** 教材出题 | `textbook` | PDF/DOCX 教材 | 老师手上有教材，需要根据章节内容出整套题 |
-| **Graph B** 题库改写 | `rewrite` | Excel/Word 竞赛题库 | 旧题库翻新——保留考点和难度，换题干和选项 |
-| **Graph C** 知识点出题 | `knowledge` | MD 知识点列表 / 口述主题 | 知道要考什么，直接按知识点出题 |
-| **Graph D** 驳回改造 | `reject` | 审核不通过的题目 | 题目被评委打回，根据反馈意见逐题修复 |
-| **Graph E** 哲学思辨 | `philosophy` | 哲学话题树 MD | 需要开放性思辨问答，覆盖小学/初中/高中 |
-
-### 各管线内部流程
-
-**Graph A（教材出题）**：
+解析：暗反应（卡尔文循环）虽然不直接依赖光照，但需要光反应
+      提供的 ATP 和 NADPH。有光照时光反应持续进行，暗反应也
+      能同时进行，并非只在黑暗条件下发生。
 ```
-PDF/DOCX → 解析知识点 → 拆分为考点 → 每考点 45 题 → LLM 评审
-  → 不通过重生成 → 难度评判 → 入库 → 去重
-```
-全自动 LangGraph 管线。从教材到题目一气呵成。
-
-**Graph B（题库改写）**：
-```
-Excel/Word 题库 → 解析原题 → 20 并发 LLM 改写 → 批量入库
-```
-不经过 LangGraph，Python 直连管线。效率最高（4.5x 加速）。
-
-**Graph C（知识点出题）**：
-```
-知识点列表 → 拆分考点 → 规划（强制 45题/kp）→ 出题 ↔ 评审 → 评判 → 入库 → 去重
-```
-最常用的模式。用户口述主题即可，无需文件。
-
-**Graph D（驳回改造）**：
-```
-加载 quality_pass=0 的题 → 分析驳回原因 → 逐题改造 → 新题入库（不删旧题）
-```
-Python 直连管线。逐题处理，新题入库 quality_pass=1，旧题保留。
-
-**Graph E（哲学思辨）**：
-```
-话题树 MD → 解析 45 个三级话题 → 3 并发出题（小/初/高各 2 题/话题）
-  → 哲学审核（三必查）→ 入库 → 去重
-```
-总产出：270 题（小 90 + 初 90 + 高 90），四角度轮换（观点/分析/方案/预判）避免雷同。
 
 ## 快速开始
 
-### 1. 安装
+**1. 安装**
 
 ```bash
-# 克隆项目
 git clone https://github.com/HYW2023-s/questioner-skill.git
 cd questioner-skill
+pip install langgraph                    # 处理 PDF/DOCX 再装 pdfplumber python-docx
 
-# 安装依赖（PDF/DOCX 处理为可选）
-pip install langgraph
-
-# 如处理 PDF/DOCX：
-pip install pdfplumber python-docx
-
-# 安装 Skill（软链到你的 agent runtime 的 skills 目录）
-# Claude Code: ~/.claude/skills/    Codex: ~/.codex/skills/    Cursor: ~/.cursor/skills/    其他兼容 runtime 见各自文档
-ln -sf "$(pwd)/questioner-skill" <你的runtime的skills目录>/questioner
+# 软链到你的 runtime 的 skills 目录
+#   Claude Code: ~/.claude/skills/   Codex: ~/.codex/skills/   Cursor: ~/.cursor/skills/
+ln -sf "$(pwd)/questioner-skill" <你的 skills 目录>/questioner
 ```
 
-> 本 skill 遵循 Agent Skills 标准，可在任何 skills-compatible runtime（Claude Code / Codex / Cursor / OpenClaw 等）中使用；上面的路径按你所用 runtime 替换。
-
-### 2. 配置 API Key
+**2. 填一个 API Key**
 
 ```bash
 mkdir -p ~/.claude/questioner
 cp questioner-skill/scripts/config_template.json ~/.claude/questioner/config.json
+# 编辑该文件，填入 deepseek_api_key（获取：platform.deepseek.com/api_keys）
 ```
 
-编辑 `~/.claude/questioner/config.json`，填入 `deepseek_api_key`。
+**3. 直接说话**
 
-获取 Key：[platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys)
+在你的 agent 对话里说「出 5 道关于机器学习的单选题，初中难度」即可。结果保存在 `output/` 目录（JSON + Markdown）。
 
-配置项说明：
+> 只填一个 API Key 就能跑。MySQL 是可选的——不配就走文件输出，配了才启用跨题目去重。
+
+## 五种出题场景
+
+| 你的情况 | 用法 | 一句话 |
+|---------|------|--------|
+| 有教材 PDF/DOCX，想按章节出题 | 教材出题 | 「根据这份教材出题」 |
+| 知道要考哪些知识点 | 知识点出题 | 「出一套关于 XX 的题」 |
+| 有旧题库想翻新 | 题库改写 | 「把这个题库改写一遍」 |
+| 题目被评委打回要修 | 驳回改造 | 「根据反馈修改这些题」 |
+| 要开放性思辨问答 | 哲学思辨 | 「出一套思辨讨论题」 |
+
+## 配置项
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
-| `deepseek_api_key` | ✅ 是 | DeepSeek API Key |
-| `bailian_api_key` | 否 | 阿里百炼 API Key（备用模型） |
-| `generation_model` | 否 | 出题模型，默认 `deepseek-v4-pro` |
-| `evaluation_model` | 否 | 评估模型，默认 `deepseek-chat` |
-| `mysql_*` | 否 | MySQL 配置。全部留空 = 输出 JSON 文件 |
-| `output_dir` | 否 | 输出目录，默认 `./output` |
+| `deepseek_api_key` | ✅ | 出题用的模型 Key |
+| `bailian_api_key` | | 备用模型（阿里百炼） |
+| `generation_model` / `evaluation_model` | | 出题 / 评审模型，有默认值 |
+| `mysql_*` | | 全部留空 = 纯文件输出；配置后启用去重 |
+| `output_dir` | | 输出目录，默认 `./output` |
 
-### 3. 开始用
+<details>
+<summary><b>进阶：内部是怎么跑的</b>（点击展开）</summary>
 
-在你的 agent 对话里直接说：
+<br>
 
-```
-出 5 道关于机器学习的单选题，初中难度
-```
+引擎基于 **LangGraph** 编排多个 Agent 协作，核心设计：
 
-输出文件在 `output/` 目录：
+- **确定性路由**：Agent 之间的流转由一个纯规则的状态机（`_sub_router`）决定，不靠 LLM 判断路由，避免"模型幻觉路由"；`max_rounds` 硬上限防止死循环。
+- **状态驱动 + 幂等合并**：`QuestionerState` 贯穿全流程，自定义 reducer（`ided_add`）按 ID 幂等合并，多个 generator 并发写入不重复、不遗漏。
+- **规则兜底**：规划类 Agent 的 LLM 输出解析失败时走规则 fallback，不阻塞流程。
 
-- `questions_{batch_id}.json` — 结构化数据
-- `questions_{batch_id}.md` — 可读文档
+五条管线对应五种场景：
 
-## 出题能力一览
+| 管线 | 模式 | 架构 |
+|------|------|------|
+| 教材出题 | `textbook` | LangGraph 全自动 |
+| 知识点出题 | `knowledge` | LangGraph（最常用） |
+| 题库改写 | `rewrite` | Python 直连，20 并发 |
+| 驳回改造 | `reject` | Python 直连，逐题改造 |
+| 哲学思辨 | `philosophy` | Python 直连，三必查审核 |
 
-| 能力 | 详情 |
-|------|------|
-| 题型 | 单选 10 + 多选 8 + 判断 10 + 填空 8 + 配对 3 + 仿真 3 + 问答 3（每知识点 **45 题**） |
-| 难度 | 小学（感知体验）/ 初中（理解应用）/ 高中（设计创造） |
-| 学科 | AI、数学×AI、开源硬件已深度调优；其他学科 LLM 自适应 |
-| 质量 | 6 维 LLM 自动评审 + 不通过自动重生成 |
-| 输出 | JSON（可导入系统） + Markdown（直接可读） |
-| 去重 | Embedding 三层漏斗去重（需 MySQL） |
+出题标准：每知识点 45 题（单选 10 + 多选 8 + 判断 10 + 填空 8 + 配对 3 + 仿真 3 + 问答 3），难度分小学 / 初中 / 高中三级。用 `--count N` 可按比例缩放到指定题数。
 
-## 与普通 LLM 出题的对比
+更多细节见 [references/pipeline_modes.md](references/pipeline_modes.md)。
 
-| 能力 | 普通 LLM | Questioner Skill |
-|------|---------|-----------------|
-| 单次产出 | 几道~十几道 | 每知识点 45 道，可批量上千 |
-| 题型 | 单一 | 7 种自动配比 |
-| 质量把关 | 无 | LLM 自动评审 + 不通过重生成 |
-| 输出 | 纯文本 | 结构化 JSON + Markdown |
-| 学科 | 受 prompt 限制 | 任意学科自适应 |
-| 教材 | 需手动提取 | 自动解析 PDF/DOCX |
-| 难度 | 模糊 | 小学/初中/高中 3 级精确分层 |
-| 去重 | 无 | Embedding 三层漏斗 |
+</details>
+
+---
+
+<div align="center">
+<sub>配图由 Ian「小黑」手绘风格生成 · 引擎基于 LangGraph 多 Agent 协作</sub>
+</div>
